@@ -191,7 +191,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
 
     // MARK: Settings
 
+    /// Asks for Screen Recording, which macOS needs before an app can see another app's window.
+    func askForPictures() {
+        CGRequestScreenCaptureAccess() // adds Retile to the list in System Settings
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) { model.canShowWindows = StandIn.canShowWindows }
+
     @objc func showSettings() {
+        model.canShowWindows = StandIn.canShowWindows
         syncLoginItem()
         if settings == nil {
             let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(model: model, app: self)))
@@ -276,6 +285,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     }
 
     func setDimming(_ on: Bool) { changeSetting { $0.dimOtherWindows = on } }
+    func setDimAmount(_ amount: CGFloat) { changeSetting { $0.dimAmount = amount } }
+    func previewDimming(_ amount: CGFloat) { tiler.previewDimming(amount) }
     func setGap(_ gap: CGFloat) { changeSetting { $0.gap = gap } }
     func setFocusStyle(_ style: Config.FocusStyle) { changeSetting { $0.focusStyle = style } }
     func setFocusHeight(_ height: CGFloat) { changeSetting { $0.focusHeight = height } }

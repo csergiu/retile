@@ -100,6 +100,7 @@ final class TileCoreTests: XCTestCase {
 
     func testFocusStyles() throws {
         var c = Config(); c.focusHeight = 0.5; XCTAssertFalse(c.dimOtherWindows)
+        XCTAssertTrue(message(#"{"dimAmount":40}"#) { try JSONDecoder().decode(Config.self, from: $0) }.contains("0.05 to 0.95"))
         XCTAssertEqual(c.focusFrame(in: screen), CGRect(x: 554, y: 279, width: 492, height: 492))
         c = try JSONDecoder().decode(Config.self, from: Data(#"{"focusStyle":"fullScreen"}"#.utf8))
         XCTAssertEqual(c.focusFrame(in: screen), layout(1).frames(in: screen, gap: 8)[1])

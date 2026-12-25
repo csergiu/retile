@@ -8,7 +8,8 @@ A menu bar tiling window manager for macOS 14 and later.
 - **Window actions.** Rectangle's halves, corners, thirds, maximize, resize, center and restore, with its shortcuts. They
   move the current window without touching its tile, so retiling brings it back.
 - **Focus** (right `⌘F`) centers the current window in a square as tall as the screen allows, on a dark background, and hides the rest. It can fill the screen instead. Press it again to put everything back. Settings has both options, and a choice of key.
-- **Dimming.** Optionally darkens every window except the one you're using.
+  The animation shows the real window if you allow Screen Recording there, or its app icon if you don't.
+- **Dimming.** Optionally darkens every window except the one you're using, by as much as you like.
 - **Workspaces.** `⌃⌥⌘S` saves the windows on the current space. `⌃⌥⌘1`–`9` reload them, opening apps that aren't running.
 - **Editable by agents.** Windows, workspaces and settings are plain files in `~/.config/retile`, applied as soon as
   they are saved. Retile writes an `AGENTS.md` there that explains them, and `error.txt` when an edit has a mistake.

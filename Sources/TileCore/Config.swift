@@ -10,6 +10,8 @@ public struct Config: Codable, Equatable {
     public var gap: CGFloat = 8
     /// Darkens every window but the one in use.
     public var dimOtherWindows = false
+    /// How dark they get: 0.38 is 38% black.
+    public var dimAmount: CGFloat = 0.38
     public enum FocusStyle: String, Codable, CaseIterable { case centered, fullScreen }
     public var focusStyle = FocusStyle.centered
     /// Size of the centered Focus square, as a share of the display's height.
@@ -18,7 +20,7 @@ public struct Config: Codable, Equatable {
 
     public init() {}
 
-    enum CodingKeys: String, CodingKey, CaseIterable { case tileAutomatically, openAtLogin, gap, dimOtherWindows, focusStyle, focusHeight, shortcuts }
+    enum CodingKeys: String, CodingKey, CaseIterable { case tileAutomatically, openAtLogin, gap, dimOtherWindows, dimAmount, focusStyle, focusHeight, shortcuts }
 
     public init(from decoder: Decoder) throws {
         try decoder.allowOnly(CodingKeys.self)
@@ -27,6 +29,8 @@ public struct Config: Codable, Equatable {
         openAtLogin = try c.decodeIfPresent(Bool.self, forKey: .openAtLogin) ?? openAtLogin
         gap = try c.decodeIfPresent(CGFloat.self, forKey: .gap) ?? gap
         dimOtherWindows = try c.decodeIfPresent(Bool.self, forKey: .dimOtherWindows) ?? dimOtherWindows
+        dimAmount = try c.decodeIfPresent(CGFloat.self, forKey: .dimAmount) ?? dimAmount
+        guard (0.05...0.95).contains(dimAmount) else { throw FileError("\"dimAmount\" should be from 0.05 to 0.95, where 0.38 is 38% darker.") }
         if let style = try c.decodeIfPresent(String.self, forKey: .focusStyle) {
             guard let known = FocusStyle(rawValue: style) else { throw FileError("\"focusStyle\" should be centered or fullScreen.") }
             focusStyle = known

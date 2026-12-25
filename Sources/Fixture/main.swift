@@ -20,6 +20,19 @@ final class Fixture: NSObject, NSApplicationDelegate, NSWindowDelegate {
                          styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
         w.title = title; w.isReleasedWhenClosed = false; w.tabbingMode = .disallowed
         w.delegate = self
+        // Enough content to see how it behaves while the window changes size.
+        let text = NSTextField(wrappingLabelWithString: (1...60).map { "\(title) line \($0). The quick brown fox jumps over the lazy dog, again and again." }.joined(separator: " "))
+        text.font = .systemFont(ofSize: 22)
+        let done = NSButton(title: "Done", target: nil, action: nil), view = NSView()
+        [text, done].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; view.addSubview($0) }
+        text.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+        text.setContentCompressionResistancePriority(.init(1), for: .vertical)
+        NSLayoutConstraint.activate([
+            text.topAnchor.constraint(equalTo: view.topAnchor, constant: 24), text.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 24),
+            text.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -24), text.bottomAnchor.constraint(lessThanOrEqualTo: done.topAnchor, constant: -12),
+            done.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20), done.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -20),
+        ])
+        w.contentView = view
         w.makeKeyAndOrderFront(nil); windows[title] = w
     }
 

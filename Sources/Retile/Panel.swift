@@ -5,6 +5,8 @@ import TileCore
 @Observable
 final class Model {
     var allowed = false
+    /// Whether animations can show windows rather than icons.
+    var canShowWindows = false
     var config = Config()
     /// A mistake in one of the shared files, for the panel to point out.
     var fileError: String?

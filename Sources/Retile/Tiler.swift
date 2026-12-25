@@ -24,8 +24,9 @@ final class Tiler {
         didSet {
             // Only tile now if you asked for tiling: with it off, windows stay put until you retile.
             if let focus = focusing, let display = Display.all().owning(focus.frame), oldValue.focusFrame(in: display.usable) != config.focusFrame(in: display.usable) {
-                glide(focus.window, to: config.focusFrame(in: display.usable), on: display) { _ in }
+                placeFocused(focus.window, on: display)
             }
+            dimmer.opacity = config.dimAmount
             if config.dimOtherWindows != oldValue.dimOtherWindows { updateDimming() }
             guard observer != nil, config.tileAutomatically, !isFocusing else { return }
             if !oldValue.tileAutomatically || config.gap != oldValue.gap { retile() }
@@ -43,18 +44,15 @@ final class Tiler {
         /// Every window from front to back, as they were before.
         let order: [CGWindowID]
         let began = Date()
+        let id = UUID()
     }
 
     /// Focus ended, but hidden windows take a moment to come back.
     private struct Returning {
         let focus: Focus
         let windows: Set<CGWindowID>
-        let deadline = Date().addingTimeInterval(1.5)
-        /// When the stage is up and the windows behind it have been told to come back.
-        let covered = Date().addingTimeInterval(Tiler.cover)
-        /// Until then its position is somewhere on the way.
-        var arrived: Bool
-        var reordered = false
+        /// When the windows were told to come back. Nil until the curtain is down.
+        var restored: Date?
         var then: () -> Void = {}
     }
 
@@ -78,9 +76,13 @@ final class Tiler {
     /// Where windows were before they were sent somewhere, and where they were sent.
     private var beforeMove: [CGWindowID: CGRect] = [:]
     private var afterMove: [CGWindowID: CGRect] = [:]
-    private let backdrop = Backdrop(color: NSColor(Style.stage))
-    private let dimmer = Backdrop(color: .black, opacity: 0.38, spaces: .canJoinAllSpaces)
-    private var glides: [CGWindowID: Glide] = [:]
+    /// Behind the focused window for as long as Focus is on.
+    private let stage = Backdrop(color: NSColor(Style.stage))
+    /// In front of everything while windows change places.
+    private let curtain = Curtain(color: NSColor(Style.stage))
+    /// In front of the curtain, playing the focused window while the real one changes size.
+    private let standIn = StandIn()
+    private let dimmer = Backdrop(color: .black, spaces: .canJoinAllSpaces)
     private var observer: WindowObserver?
     private var pendingSync: DispatchWorkItem?
 
@@ -92,10 +94,11 @@ final class Tiler {
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
             for key in self.spaces.keys { self.spaces[key]!.tiled = false }
-            if let window = self.focusing?.window { self.backdrop.rebuild(behind: window.id) }
+            if let window = self.focusing?.window { self.stage.rebuild(behind: window.id) }
             if let id = self.currentWindow { self.dimmer.rebuild(behind: id) }
             self.scheduleSync()
         }
+        StandIn.warmUp()
         rescueTuckedWindows()
         updateDimming()
         sync()
@@ -281,6 +284,9 @@ final class Tiler {
 
     // MARK: Dimming
 
+    /// Shows an amount without saving it, while you drag the slider.
+    func previewDimming(_ amount: CGFloat) { dimmer.opacity = amount }
+
     /// Keeps the dimming right behind the window in use.
     private func updateDimming() {
         // Focus has its own stage.
@@ -324,23 +330,32 @@ final class Tiler {
             window.element.set(kAXMainAttribute, kCFBooleanTrue)
             AXUIElementPerformAction(window.element, kAXRaiseAction as CFString)
         }
-        let target = config.focusFrame(in: display.usable)
-        glide(window, to: target, on: display) { [weak self] arrived in
-            guard arrived, self?.focusing?.window.id == window.id, let actual = window.element.frame else { return }
-            // A window that can't be that size still belongs in the middle.
-            window.element.setOrigin(actual.centred(in: display.usable).origin)
-        }
-        // The rest goes away behind the stage, once it covers the screen.
-        let clear = { [weak self] in
-            guard self?.focusing?.window.id == window.id else { return }
-            apps.forEach { WindowSystem.setHidden(true, $0) }
+        // The stand-in glides over while the curtain covers everything else, and the real changes happen behind it.
+        let turn = focusing!.id
+        let arrange = { [weak self] in
+            guard let self, self.focusing?.id == turn else { return }
+            self.stage.show(behind: window.id, duration: 0)
+            self.placeFocused(window, on: display)
+            if let actual = window.element.frame { self.standIn.aim(at: actual) }
             siblings.forEach { Self.tuckAway($0, displays) }
+            apps.forEach { WindowSystem.setHidden(true, $0) }
+            self.revealFocus(turn, whenGone: apps)
         }
         if animates {
-            backdrop.show(behind: window.id, duration: Self.cover)
-            DispatchQueue.main.asyncAfter(deadline: .now() + Self.cover, execute: clear)
+            standIn.begin(window, from: window.frame, to: config.focusFrame(in: display.usable), on: display) { [weak self] in
+                guard self?.focusing?.id == turn else { return }
+                // Out of sight, or it would be seen staying behind. It can change size straight away there,
+                // so the stand-in shows how it will look before it arrives.
+                if Self.slipAway(window, displays), let size = self?.config.focusFrame(in: display.usable).size {
+                    window.element.setSize(size)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + Self.redraw) { [weak self] in
+                        if self?.focusing?.id == turn { self?.standIn.refresh() }
+                    }
+                }
+                self?.curtain.lower(over: 0.22, then: arrange)
+            }
         } else {
-            clear()
+            arrange()
         }
         updateDimming()
         onFocusChange()
@@ -355,21 +370,50 @@ final class Tiler {
         endFocus(animated: false)
     }
 
-    /// How long the stage takes to go dark.
-    fileprivate static let cover = 0.24
+    private func placeFocused(_ window: Window, on display: Display) {
+        place([window.id: config.focusFrame(in: display.usable)], [window], on: display)
+        // A window that can't be that size still belongs in the middle.
+        if let actual = window.element.frame, actual.size != config.focusFrame(in: display.usable).size {
+            window.element.setOrigin(actual.centred(in: display.usable).origin)
+            placements[window.id, default: 0] += 1
+        }
+    }
+
+    /// Time for an app to redraw at its new size before anyone sees it.
+    private static let redraw = 0.08
+
+    /// Raises the curtain once everything else has gone.
+    private func revealFocus(_ turn: UUID, whenGone apps: Set<pid_t>, since start: Date = Date()) {
+        guard let window = focusing?.window, focusing?.id == turn else { return }
+        let waited = Date().timeIntervalSince(start)
+        let isBusy = WindowSystem.windowList(.optionOnScreenOnly).contains { apps.contains($0.pid) }
+        guard waited > Self.redraw, !isBusy || waited > 0.8 else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in self?.revealFocus(turn, whenGone: apps, since: start) }
+            return
+        }
+        stage.keep(behind: window.id)
+        standIn.land { [weak self] in self?.curtain.raise(over: 0) } // the stage behind the window looks the same
+    }
+
+    private static func tuckAway(_ window: Window, _ displays: [Display]) {
+        if !slipAway(window, displays) { window.element.set(kAXMinimizedAttribute, kCFBooleanTrue) }
+    }
 
     /// Leaves one point of the window on screen, which macOS insists on, at a bottom corner with no display beyond it.
-    private static func tuckAway(_ window: Window, _ displays: [Display]) {
-        guard let display = displays.owning(window.frame) else { return }
+    /// Returns false if there is no such corner.
+    @discardableResult
+    private static func slipAway(_ window: Window, _ displays: [Display]) -> Bool {
+        guard let display = displays.owning(window.frame), let width = window.element.frame?.width else { return false }
         let area = display.full, below = area.maxY - 1
         func isFree(_ x: CGFloat) -> Bool { !displays.contains { $0.full.contains(CGPoint(x: x, y: area.maxY - 20)) } }
         if isFree(area.maxX + 20) {
             window.element.setOrigin(CGPoint(x: area.maxX - 1, y: below))
         } else if isFree(area.minX - 20) {
-            window.element.setOrigin(CGPoint(x: area.minX - window.frame.width + 1, y: below))
+            window.element.setOrigin(CGPoint(x: area.minX - width + 1, y: below))
         } else {
-            window.element.set(kAXMinimizedAttribute, kCFBooleanTrue)
+            return false
         }
+        return true
     }
 
     /// If Retile was killed during Focus, brings back windows it had tucked away.
@@ -385,68 +429,77 @@ final class Tiler {
         focusing = nil
         let isMinimized = focus.window.element.value(kAXMinimizedAttribute) == true
         let smooth = animated && animates && !isMinimized && focus.window.element.frame != nil
-        let wasDark = Date().timeIntervalSince(focus.began) > Self.cover
-        if smooth { backdrop.show(behind: focus.window.id, duration: Self.cover) } else { backdrop.hide(duration: animated ? 0.35 : 0) }
 
-        // Everything comes back behind the stage, which lifts when it is all in place.
-        let bringBack = {
-            focus.hiddenApps.forEach { WindowSystem.setHidden(false, $0) }
+        let expected = Set(spaces.values.flatMap(\.layout.ids)).filter { id in owners[id].map { focus.hiddenApps.contains($0) } == true }
+        returning = Returning(focus: focus, windows: expected, then: then)
+
+        let restore = { [weak self] in
+            guard let self, self.returning?.focus.id == focus.id, self.returning?.restored == nil else { return }
+            // Only the ones that are: an app that isn't hidden would come to the front instead.
+            focus.hiddenApps.filter { AXUIElement.app($0).value(kAXHiddenAttribute) == true }.forEach { WindowSystem.setHidden(false, $0) }
             for window in focus.siblings {
                 if window.element.value(kAXMinimizedAttribute) == true { window.element.set(kAXMinimizedAttribute, kCFBooleanFalse) }
                 window.element.setOrigin(window.frame.origin)
             }
-        }
-        if smooth && !wasDark { DispatchQueue.main.asyncAfter(deadline: .now() + Self.cover, execute: bringBack) } else { bringBack() }
-
-        var arrived = false
-        if let display = Display.all().owning(focus.frame) {
-            glide(focus.window, to: focus.frame, on: display, animated: smooth) { [weak self] _ in
-                arrived = true
-                self?.returning?.arrived = true
+            if let display = Display.all().owning(focus.frame) { self.place([focus.window.id: focus.frame], [focus.window], on: display) }
+            // It has its size back. It stays out of sight until the stand-in reaches its place.
+            if smooth {
+                Self.slipAway(focus.window, Display.all())
+                self.placements[focus.window.id, default: 0] += 1
             }
-        } else {
-            arrived = true
+            self.stage.hide(duration: smooth || !animated ? 0 : 0.3)
+            if !smooth { self.standIn.remove(); self.curtain.raise(over: 0) }
+            self.returning?.restored = Date()
+            self.waitForReturn()
         }
-
-        let expected = Set(spaces.values.flatMap(\.layout.ids)).filter { id in owners[id].map { focus.hiddenApps.contains($0) } == true }
-        returning = Returning(focus: focus, windows: expected, arrived: arrived, then: then)
         updateDimming()
         onFocusChange()
-        waitForReturn()
+        guard smooth, let now = focus.window.element.frame, let display = Display.all().owning(focus.frame) else { return restore() }
+        standIn.begin(focus.window, from: now, to: focus.frame, on: display) { [weak self] in
+            // Only the stage is showing, so the curtain can drop unnoticed. If it's halfway down already, it carries on.
+            if self?.returning?.focus.id == focus.id { self?.curtain.lower(over: 0, then: restore) }
+        }
     }
 
     /// Leaves tiling paused until the windows are back, so their tiles are still theirs.
     private func waitForReturn() {
-        guard let current = returning else { return }
-        let window = current.focus.window, late = Date() > current.deadline
-        let frontToBack = WindowSystem.windowList(.optionOnScreenOnly).map(\.id), onScreen = Set(frontToBack)
-        let isBack = current.windows.isSubset(of: onScreen)
-
-        if isBack, !current.reordered, !current.focus.siblings.isEmpty {
-            returning!.reordered = true
-            // Unhidden apps land on top. Put back the windows of this app that were in front of them.
-            let order = current.focus.order
-            let highest = order.firstIndex(where: current.windows.contains) ?? order.count
-            for sibling in current.focus.siblings.sorted(by: { order.firstIndex(of: $0.id) ?? 0 > order.firstIndex(of: $1.id) ?? 0 })
-            where order.firstIndex(of: sibling.id) ?? order.count < highest {
-                AXUIElementPerformAction(sibling.element, kAXRaiseAction as CFString)
-            }
-            if window.element.value(kAXMinimizedAttribute) == false { AXUIElementPerformAction(window.element, kAXRaiseAction as CFString) }
-        }
-
-        // Windows can come back in front. Keep the stage over them until they are all there.
-        let ours = current.windows.union(current.focus.siblings.map(\.id))
-        if let first = frontToBack.first(where: { ours.contains($0) || $0 == window.id }), first != window.id,
-           window.element.value(kAXMinimizedAttribute) == false, NSWorkspace.shared.frontmostApplication?.processIdentifier == window.pid || !current.arrived {
-            AXUIElementPerformAction(window.element, kAXRaiseAction as CFString)
-        }
-        backdrop.keep(behind: window.id)
-        if isBack, Date() > current.covered || late { backdrop.hide(duration: 0.35) }
-
-        guard current.arrived && isBack || late else {
+        guard let current = returning, let restored = current.restored else { return }
+        let window = current.focus.window, waited = Date().timeIntervalSince(restored), late = waited > 1.5
+        let onScreen = Set(WindowSystem.windowList(.optionOnScreenOnly).map(\.id))
+        guard current.windows.isSubset(of: onScreen) && waited > Self.redraw || late else {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in self?.waitForReturn() }
             return
         }
+
+        restoreOrder(current)
+        standIn.refresh()
+        curtain.raise(over: 0.3)
+        standIn.land { [weak self] in
+            guard let self, let returning = self.returning, returning.focus.id == current.focus.id else { return }
+            if window.element.frame?.origin != current.focus.frame.origin { window.element.setOrigin(current.focus.frame.origin) }
+            self.finishReturn(returning)
+        }
+    }
+
+    /// Unhidden apps land on top. Puts the window in use, and any of its app's that were in front of them, back there.
+    private func restoreOrder(_ current: Returning) {
+        let order = current.focus.order, window = current.focus.window
+        func place(_ id: CGWindowID) -> Int { order.firstIndex(of: id) ?? order.count }
+        let highest = current.windows.map(place).min() ?? order.count
+        let ahead = current.focus.siblings.filter { place($0.id) < highest }.sorted { place($0.id) > place($1.id) }
+        for one in ahead + [window] where one.element.value(kAXMinimizedAttribute) == false {
+            AXUIElementPerformAction(one.element, kAXRaiseAction as CFString)
+        }
+    }
+
+    private func finishReturn(_ current: Returning) {
+        let window = current.focus.window
+        // An app that was told to hide and show again in quick succession can take over.
+        if let front = NSWorkspace.shared.frontmostApplication?.processIdentifier, current.focus.hiddenApps.contains(front) {
+            NSRunningApplication(processIdentifier: window.pid)?.activate()
+        }
+        let ours = current.windows.union([window.id])
+        if WindowSystem.windowList(.optionOnScreenOnly).first(where: { ours.contains($0.id) })?.id != window.id { restoreOrder(current) }
         returning = nil
         defer { updateDimming() }
         // Make the window you were using current again.
@@ -456,7 +509,6 @@ final class Tiler {
             window.element.set(kAXMainAttribute, kCFBooleanTrue)
             AXUIElementPerformAction(window.element, kAXRaiseAction as CFString)
         }
-        backdrop.hide(duration: 0.35)
         sync()
         current.then()
     }
@@ -624,29 +676,10 @@ final class Tiler {
 
     private var animates: Bool { !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
-    /// Moves a window smoothly, then places it properly. If something else places it
-    /// meanwhile, that wins and `arrived` is false.
-    private func glide(_ window: Window, to frame: CGRect, on display: Display, animated: Bool = true, then: @escaping (_ arrived: Bool) -> Void) {
-        guard animated, animates, let start = window.element.frame, start != frame else {
-            place([window.id: frame], [window], on: display)
-            return then(true)
-        }
-        glides[window.id]?.cancel()
-        let app = AXUIElement.app(window.pid), enhanced = "AXEnhancedUserInterface"
-        let wasEnhanced = app.value(enhanced) == true
-        if wasEnhanced { app.set(enhanced, kCFBooleanFalse) }
-        glides[window.id] = Glide(window, from: start, to: frame, duration: 0.6, framesPerSecond: display.framesPerSecond) { [weak self] arrived in
-            if arrived { self?.place([window.id: frame], [window], on: display) }
-            if wasEnhanced { app.set(enhanced, kCFBooleanTrue) }
-            then(arrived)
-        }
-    }
-
     private func place(_ frames: [CGWindowID: CGRect], _ windows: [Window], on display: Display) {
         var settled: [(Window, CGRect, CGRect)] = []
         for window in windows {
             guard let frame = frames[window.id] else { continue }
-            glides.removeValue(forKey: window.id)?.cancel()
             WindowSystem.setFrame(frame, of: window, within: display.usable)
             placements[window.id, default: 0] += 1
             if let actual = window.element.frame { settled.append((window, frame, actual)) }

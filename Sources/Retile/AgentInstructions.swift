@@ -58,6 +58,7 @@ A list. The first nine reload with the `reloadWorkspace` shortcut and their posi
 - `openAtLogin`: open Retile when the user logs in. Edits to this one only count while Retile is running.
 - `gap`: points between windows, from 0 to 100.
 - `dimOtherWindows`: darken every window except the one in use.
+- `dimAmount`: how dark those windows get, from 0.05 to 0.95.
 - `focusStyle`: `centered` for a square in the middle, or `fullScreen` to fill the screen inside the gap.
 - `focusHeight`: size of the centered square as a share of the display's height inside the gap, from 0.2 to 1.
 - `shortcuts`: `retile`, `focus`, `saveWorkspace` and `reloadWorkspace`. Join `ctrl`, `alt`, `shift` or `cmd` to a key

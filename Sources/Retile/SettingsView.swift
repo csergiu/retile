@@ -8,6 +8,7 @@ struct SettingsView: View {
     /// Values being dragged, saved when you let go.
     @State private var gap: Double?
     @State private var height: Double?
+    @State private var dim: Double?
 
     private var focus: Shortcut { model.config.shortcuts.focus }
 
@@ -31,6 +32,14 @@ struct SettingsView: View {
                             }
                             .accessibilityLabel("Focus size")
                         }
+                    }
+                }
+                if !model.canShowWindows {
+                    LabeledContent {
+                        Button("Allow…") { app.askForPictures() }
+                    } label: {
+                        Text("Show the window as it moves")
+                        Text("Needs Screen Recording access. Until then you’ll see the app’s icon.")
                     }
                 }
                 Picker("Shortcut", selection: Binding(get: { powerKey }, set: { if let key = $0 { app.setPowerKey(key) } })) {
@@ -58,6 +67,18 @@ struct SettingsView: View {
                     Text("Dim other windows")
                     Text("Darkens everything except the window you’re using.")
                 }
+                if model.config.dimOtherWindows {
+                    LabeledContent("Amount") {
+                        value("\(Int((shownDim * 100).rounded()))%") {
+                            Slider(value: Binding(get: { shownDim }, set: { dim = $0; app.previewDimming($0) }), in: 0.1...0.9) { editing in
+                                guard !editing, let new = dim else { return }
+                                app.setDimAmount((new * 100).rounded() / 100)
+                                dim = nil
+                            }
+                            .accessibilityLabel("Dim amount")
+                        }
+                    }
+                }
             }
             Section {
                 Toggle("Open at login", isOn: Binding(get: { model.config.openAtLogin }, set: { app.setOpenAtLogin($0) }))
@@ -69,8 +90,10 @@ struct SettingsView: View {
         .frame(width: 460)
         .fixedSize()
         .animation(.default, value: model.config.focusStyle)
+        .animation(.default, value: model.config.dimOtherWindows)
     }
 
+    private var shownDim: Double { dim ?? model.config.dimAmount }
     private var shownHeight: Double { height ?? model.config.focusHeight }
 
     /// The one key held for Focus, or nil if the shortcut was set to something else in config.json.

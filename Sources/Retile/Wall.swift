@@ -28,8 +28,8 @@ struct Wall: View {
         }
         .padding(padding)
         .frame(width: width)
-        .background(Style.wall)
-        .background(alignment: .top) { Style.cobaltLight.frame(height: 40).offset(y: -30) } // colours the popover's arrow
+        .background(Style.desk)
+        .background(alignment: .top) { Style.deskTop.frame(height: 40).offset(y: -30) } // colours the popover's arrow
         .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.82), value: pointed)
         .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.82), value: model.current)
     }
@@ -39,7 +39,7 @@ struct Wall: View {
         let windows = model.current.first { $0.displayID == screen.id }?.windows ?? []
         let isActive = windows.contains { $0.id == model.currentWindow }
         return ZStack(alignment: .topLeading) {
-            RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Style.slot.opacity(0.42))
+            RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Style.deskSlot)
             if windows.isEmpty {
                 Text("No windows here").foregroundStyle(.white.opacity(0.75)).frame(width: size.width, height: size.height)
             }
@@ -97,7 +97,7 @@ struct MiniWindow: View {
     var body: some View {
         let icon = min(min(size.width, size.height) * 0.52, 36)
         RoundedRectangle(cornerRadius: corner, style: .continuous)
-            .fill(isCurrent ? Style.marigold : Style.porcelain)
+            .fill(isCurrent ? Style.marigold : Style.miniWindow)
             .shadow(color: .black.opacity(isCurrent ? 0.35 : 0.25), radius: isCurrent ? 3 : 1, y: isCurrent ? 1.5 : 0.5)
             .overlay {
                 if let image = AppIcons.icon(for: bundleID) { Image(nsImage: image).resizable().frame(width: icon, height: icon) }

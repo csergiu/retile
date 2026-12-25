@@ -13,6 +13,18 @@ enum Style {
     /// Behind the focused window.
     static let stage = Color(.displayP3, red: 0.035, green: 0.05, blue: 0.13)
 
+    // The panel's previews go dark with the system. The guide and icon keep their colours.
+    static let deskTop = adapting(light: cobaltLight, dark: Color(.displayP3, red: 0.10, green: 0.13, blue: 0.25))
+    static let deskBottom = adapting(light: cobaltDark, dark: Color(.displayP3, red: 0.05, green: 0.07, blue: 0.15))
+    static let desk = LinearGradient(colors: [deskTop, deskBottom], startPoint: .top, endPoint: .bottom)
+    static let deskSlot = adapting(light: slot.opacity(0.42), dark: .black.opacity(0.32))
+    static let miniWindow = adapting(light: porcelain, dark: Color(.displayP3, red: 0.24, green: 0.27, blue: 0.37))
+
+    private static func adapting(light: Color, dark: Color) -> Color {
+        let light = NSColor(light), dark = NSColor(dark)
+        return Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light })
+    }
+
     static let wall = LinearGradient(colors: [cobaltLight, cobaltDark], startPoint: .top, endPoint: .bottom)
 
     /// Shown while Focus is on: one window in the middle of an empty screen.
@@ -95,7 +107,7 @@ struct LayoutPicture: View {
         let size = CGSize(width: width, height: width / Self.aspect)
         let corner = max(5, size.height * 0.08), margin = max(1.5, size.height * 0.02)
         return ZStack(alignment: .topLeading) {
-            Style.wall
+            Style.desk
             ForEach(Array(windows.enumerated()), id: \.offset) { _, window in
                 let frame = window.frame.absolute(in: CGRect(origin: .zero, size: size).insetBy(dx: margin, dy: margin))
                     .insetBy(dx: margin / 2, dy: margin / 2)

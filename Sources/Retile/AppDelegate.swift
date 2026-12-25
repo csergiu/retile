@@ -9,6 +9,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     /// The layout as last written to layout.json.
     private var lastLayout = CurrentLayout(focus: nil, displays: [])
     private var layoutWrite: DispatchWorkItem?
+    /// False while the files are being read for the first time.
+    private var isOpen = false
     private var statusItem: NSStatusItem!
     private let model = Model()
     private let popover = NSPopover()
@@ -98,6 +100,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
             (keys.focus, { [weak self] in self?.toggleFocus() }),
             (keys.saveWorkspace, { [weak self] in self?.saveWorkspace() }),
         ]
+        for (placement, shortcut) in keys.placements {
+            shortcuts.append((shortcut, { [weak self] in self?.move(to: placement) }))
+        }
         for (number, workspace) in zip(1...9, model.workspaces) {
             shortcuts.append((keys.workspace(number), { [weak self] in self?.tiler.reload(workspace) }))
         }
@@ -135,6 +140,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     }
 
     private func refresh() {
+        syncLoginItem()
         model.current = allowed ? tiler.capture(name: "").displays : []
     }
 
@@ -198,14 +204,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         if !tiler.toggleFocus() { NSSound.beep() } // nothing to focus on
     }
 
+    func move(to placement: Placement) {
+        if !tiler.move(to: placement) { NSSound.beep() }
+    }
+
     func setAutomatic(_ on: Bool) {
-        do {
-            try folder.write({ model.config.tileAutomatically = on; return model.config }(), to: .config)
-            tiler.config = model.config
-        } catch {
-            return dismissPanel { self.alert("Couldn’t change that setting", FileError.describe(error)) }
-        }
+        changeSetting { $0.tileAutomatically = on }
         if on { model.current = tiler.capture(name: "").displays }
+    }
+
+    func setOpenAtLogin(_ on: Bool) {
+        changeSetting {
+            try LoginItem.set(on)
+            $0.openAtLogin = on
+        }
+    }
+
+    private func changeSetting(_ edit: (inout Config) throws -> Void) {
+        do {
+            var next = model.config
+            try folder.write({ next = model.config; try edit(&next); return next }(), to: .config)
+            model.config = next
+            tiler.config = next
+        } catch {
+            dismissPanel { self.alert("Couldn’t change that setting", FileError.describe(error)) }
+        }
+    }
+
+    /// Follows a change made in System Settings.
+    private func syncLoginItem() {
+        guard model.config.openAtLogin != LoginItem.isOn else { return }
+        model.config.openAtLogin = LoginItem.isOn
+        try? folder.write(model.config, to: .config)
     }
 
     func reload(_ workspace: Workspace) { tiler.reload(workspace) }
@@ -264,6 +294,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         }
         if folder.read(.workspaces) == nil { try folder.write(model.workspaces, to: .workspaces) }
         folder.start()
+        isOpen = true
+        syncLoginItem()
+        try? folder.write(model.config, to: .config) // spell out settings added since the file was written
         tiler.onLayoutChange = { [weak self] in self?.scheduleLayoutWrite() }
     }
 
@@ -271,7 +304,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     private func take(_ file: SharedFolder.File, _ data: Data) throws {
         switch file {
         case .config:
-            model.config = try JSONDecoder().decode(Config.self, from: data)
+            let config = try JSONDecoder().decode(Config.self, from: data)
+            if isOpen { try LoginItem.set(config.openAtLogin) }
+            model.config = config
             tiler.config = model.config
             registerHotKeys()
         case .workspaces:
@@ -285,8 +320,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     }
 
     private func change(_ edit: (inout [Workspace]) -> Void) {
+        var next = model.workspaces
         do {
-            try folder.write({ edit(&model.workspaces); return model.workspaces }(), to: .workspaces)
+            try folder.write({ next = model.workspaces; edit(&next); return next }(), to: .workspaces)
+            model.workspaces = next
         } catch {
             alert("Couldn’t save your workspaces", FileError.describe(error))
         }
@@ -300,12 +337,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.allowed else { return }
             if wait > 1 { self.folder.discardError(in: .layout) }
-            try? self.folder.write({
-                // Compare later edits with what is actually in the file, rounding included.
-                let now = self.tiler.currentLayout()
-                self.lastLayout = (try? JSONDecoder().decode(CurrentLayout.self, from: readableJSON(now))) ?? now
-                return now
-            }(), to: .layout)
+            var now = self.lastLayout
+            guard (try? self.folder.write({ now = self.tiler.currentLayout(); return now }(), to: .layout)) != nil else { return }
+            // Compare later edits with what is actually in the file, rounding included.
+            self.lastLayout = (try? JSONDecoder().decode(CurrentLayout.self, from: readableJSON(now))) ?? now
         }
         layoutWrite = work
         DispatchQueue.main.asyncAfter(deadline: .now() + wait, execute: work)

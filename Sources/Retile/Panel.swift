@@ -29,6 +29,13 @@ struct Panel: View {
             if model.allowed { space } else { access }
             workspaces
             Divider()
+            Toggle(isOn: Binding(get: { model.config.openAtLogin }, set: { app.setOpenAtLogin($0) })) {
+                Text("Open at login").frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .toggleStyle(.switch)
+            .accessibilityLabel("Open at login")
+            .controlSize(.small)
+            .tint(Style.cobaltLight)
             HStack {
                 Button("Guide") { app.dismissPanel { app.showGuide() } }
                 Spacer()
@@ -79,6 +86,7 @@ struct Panel: View {
             }
             .buttonStyle(MainButton())
             .accessibilityLabel("Retile Active Space")
+            Moves(shortcuts: model.config.shortcuts, app: app)
             Toggle(isOn: Binding(get: { model.focusing }, set: { _ in app.dismissPanel { app.toggleFocus() } })) {
                 HStack {
                     Text("Focus on current window")
@@ -135,6 +143,87 @@ struct Panel: View {
             }
         }
         .padding(.horizontal, -8)
+    }
+}
+
+/// Every place to send the current window. Pointing at one names it and shows its shortcut.
+private struct Moves: View {
+    let shortcuts: Shortcuts
+    unowned let app: AppDelegate
+    @State private var pointed: Placement?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(pointed?.title ?? "Move current window")
+                Spacer()
+                if let pointed, let shortcut = shortcuts.placements[pointed] {
+                    Text(shortcut.symbols.joined()).foregroundStyle(.secondary)
+                }
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 7), spacing: 4) {
+                ForEach(Placement.allCases, id: \.self) { placement in
+                    Button { app.dismissPanel { app.move(to: placement) } } label: { PlacementIcon(placement: placement) }
+                        .buttonStyle(TileButton())
+                        .onHover { inside in
+                            if inside { pointed = placement } else if pointed == placement { pointed = nil }
+                        }
+                        .accessibilityLabel(placement.title)
+                }
+            }
+        }
+    }
+}
+
+/// A small display with the window's share of it filled in.
+private struct PlacementIcon: View {
+    let placement: Placement
+    private let size = CGSize(width: 24, height: 16)
+
+    private var symbol: String? {
+        switch placement {
+        case .smaller: "minus"
+        case .larger: "plus"
+        case .restore: "arrow.uturn.backward"
+        default: nil
+        }
+    }
+
+    private var filled: CGRect {
+        switch placement {
+        case .almostMaximize: CGRect(x: 0.1, y: 0.12, width: 0.8, height: 0.76)
+        case .maximizeHeight: CGRect(x: 0.28, y: 0, width: 0.44, height: 1)
+        case .center: CGRect(x: 0.28, y: 0.27, width: 0.44, height: 0.46)
+        default: placement.share(wide: true) ?? .zero
+        }
+    }
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            RoundedRectangle(cornerRadius: 3.5).fill(Color.primary.opacity(0.13))
+            if let symbol {
+                Image(systemName: symbol).font(.system(size: 9, weight: .bold)).frame(width: size.width, height: size.height)
+            } else {
+                Rectangle().fill(Color.primary.opacity(0.75))
+                    .frame(width: filled.width * size.width, height: filled.height * size.height)
+                    .offset(x: filled.minX * size.width, y: filled.minY * size.height)
+            }
+        }
+        .frame(width: size.width, height: size.height)
+        .clipShape(.rect(cornerRadius: 3.5))
+    }
+}
+
+private struct TileButton: ButtonStyle {
+    @State private var hovering = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .frame(maxWidth: .infinity, minHeight: 30)
+            .background(hovering ? Style.marigold.opacity(configuration.isPressed ? 0.8 : 0.45) : Color.primary.opacity(0.05),
+                        in: .rect(cornerRadius: 7, style: .continuous))
+            .contentShape(.rect)
+            .onHover { hovering = $0 }
     }
 }
 

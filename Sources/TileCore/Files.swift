@@ -37,16 +37,16 @@ public struct FileError: LocalizedError, Equatable {
     }
 }
 
-private struct AnyKey: CodingKey {
+struct AnyKey: CodingKey {
     var stringValue: String, intValue: Int?
-    init?(stringValue: String) { self.stringValue = stringValue }
+    init(stringValue: String) { self.stringValue = stringValue }
     init?(intValue: Int) { return nil }
 }
 
 extension Decoder {
     /// Catches typos, which would otherwise be ignored without a word.
-    func allowOnly<K: CodingKey & CaseIterable>(_ keys: K.Type) throws {
-        let known = keys.allCases.map(\.stringValue)
+    func allowOnly<K: CodingKey & CaseIterable>(_ keys: K.Type, and more: [String] = []) throws {
+        let known = keys.allCases.map(\.stringValue) + more
         if let stray = try container(keyedBy: AnyKey.self).allKeys.first(where: { !known.contains($0.stringValue) }) {
             throw FileError("\"\(stray.stringValue)\" isn't a setting here. Use \(known.sorted().joined(separator: ", ")).")
         }
@@ -232,7 +232,7 @@ public func readableJSON<T: Encodable>(_ value: T) throws -> Data {
     return Data((layOut(object, indent: "") + "\n").utf8)
 }
 
-private let keyOrder = ["name", "focus", "displayID", "id", "bundleID", "appName", "title", "x", "y", "width", "height", "frame", "tree", "windows", "displays"]
+private let keyOrder = Shortcuts.CodingKeys.allCases.map(\.rawValue).filter { $0 != "focus" } + Placement.allCases.map(\.rawValue) + ["name", "focus", "displayID", "id", "bundleID", "appName", "title", "x", "y", "width", "height", "frame", "tree", "windows", "displays"]
 
 private func layOut(_ value: Any, indent: String) -> String {
     let deeper = indent + "  "

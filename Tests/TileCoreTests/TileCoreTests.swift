@@ -105,6 +105,43 @@ final class TileCoreTests: XCTestCase {
         XCTAssertEqual(m, [0: 11, 1: 10])
     }
 
+    // MARK: Placements
+
+    func testPlacementsLineUpWithTiles() {
+        func f(_ p: Placement) -> CGRect { p.frame(for: CGRect(x: 100, y: 125, width: 600, height: 500), in: screen, gap: 8)! }
+        let tiles = layout(1, 2).frames(in: screen, gap: 8)
+        XCTAssertEqual(f(.leftHalf), tiles[1]); XCTAssertEqual(f(.rightHalf), tiles[2])
+        XCTAssertEqual(f(.maximize), layout(1).frames(in: screen, gap: 8)[1])
+        XCTAssertEqual(f(.bottomRight), layout(1, 2, 3, 4).frames(in: screen, gap: 8).values.max { $0.minX + $0.minY < $1.minX + $1.minY })
+        XCTAssertEqual(f(.firstThird).maxX + 8, f(.centerThird).minX, accuracy: 1)
+        XCTAssertEqual(f(.lastTwoThirds).maxX, f(.lastThird).maxX, accuracy: 1)
+        XCTAssertEqual(f(.almostMaximize), CGRect(x: 80, y: 75, width: 1440, height: 900))
+        XCTAssertEqual(f(.maximizeHeight), CGRect(x: 100, y: 33, width: 600, height: 984))
+        XCTAssertEqual(f(.larger), CGRect(x: 85, y: 110, width: 630, height: 530))
+        XCTAssertEqual(f(.smaller), CGRect(x: 115, y: 140, width: 570, height: 470))
+        XCTAssertEqual(f(.center), CGRect(x: 500, y: 275, width: 600, height: 500))
+        let odd = CGRect(x: 0, y: 31, width: 3440, height: 1409) // halves don't divide evenly here
+        for p in Placement.allCases { if let r = p.frame(for: CGRect(x: 100, y: 100, width: 900, height: 600), in: odd, gap: 8) { XCTAssertTrue(odd.contains(r), "\(p)") } }
+        XCTAssertEqual(Placement.bottomHalf.frame(for: screen, in: odd, gap: 8)!.maxY, 1432)
+        XCTAssertNil(Placement.restore.frame(for: screen, in: screen, gap: 8))
+        XCTAssertEqual(Placement.larger.frame(for: screen, in: screen, gap: 8), screen)
+        let small = CGRect(x: 0, y: 25, width: 200, height: 100)
+        XCTAssertEqual(Placement.smaller.frame(for: small, in: screen, gap: 8), small)
+        let tall = CGRect(x: 0, y: 0, width: 600, height: 900)
+        XCTAssertEqual(Placement.firstThird.frame(for: small, in: tall, gap: 0), CGRect(x: 0, y: 0, width: 600, height: 300))
+    }
+
+    func testRectangleShortcuts() throws {
+        let symbols = Placement.allCases.map { "\($0.title) \(Shortcuts().placements[$0]?.symbols.joined() ?? "none")" }
+        XCTAssertEqual(symbols, ["Left Half ⌥⌘←", "Right Half ⌥⌘→", "Center Half none", "Top Half ⌥⌘↑", "Bottom Half ⌥⌘↓",
+                                 "Top Left ⌃⌥U", "Top Right ⌃⌥I", "Bottom Left ⌃⌥J", "Bottom Right ⌃⌥K",
+                                 "First Third ⌃⌥D", "Center Third ⌃⌥F", "Last Third ⌃⌥G", "First Two Thirds ⌃⌥E", "Last Two Thirds ⌃⌥T",
+                                 "Maximize ⌥⌘↩", "Almost Maximize none", "Maximize Height ⌃⌥⇧↑", "Smaller ⌃⌥-", "Larger ⌃⌥=", "Center ⌃⌥C", "Restore ⌃⌥⌫"])
+        let c = try JSONDecoder().decode(Config.self, from: Data(#"{"shortcuts":{"center":null,"centerHalf":"ctrl+alt+h"}}"#.utf8)).shortcuts
+        XCTAssertNil(c.placements[.center]); XCTAssertEqual(c.placements[.centerHalf]?.text, "ctrl+alt+h"); XCTAssertNotNil(c.placements[.restore])
+        XCTAssertTrue(message(#"{"shortcuts":{"center":"ctrl+alt+u"}}"#) { try JSONDecoder().decode(Config.self, from: $0) }.contains("two shortcuts"))
+    }
+
     // MARK: Files
 
     func window(_ id: Int, _ x: Double = 0) -> SavedWindow {

@@ -55,10 +55,12 @@ A list. The first nine reload with the `reloadWorkspace` shortcut and their posi
 ## config.json: settings
 
 - `tileAutomatically`: tile windows as they open and close. Turning it on tiles the current space.
+- `openAtLogin`: open Retile when the user logs in. Edits to this one only count while Retile is running.
 - `gap`: points between windows, from 0 to 100.
 - `focusHeight`: size of the Focus square as a share of the display's height, from 0.2 to 1.
 - `shortcuts`: `retile`, `focus`, `saveWorkspace` and `reloadWorkspace`. Join `ctrl`, `alt`, `shift` or `cmd` to a key
   with `+`, like `ctrl+alt+cmd+t`. `reloadWorkspace` must end in `1`; workspaces 2 to 9 follow from it.
+  The rest, from `leftHalf` to `restore`, move the current window. Set one of those to `null` for no shortcut.
 
 Anything you leave out uses its default.
 

@@ -61,6 +61,9 @@ final class Tiler {
     private var reload: Reload?
     /// How many times each window has been placed, so a late correction never undoes a newer move.
     private var placements: [CGWindowID: Int] = [:]
+    /// Where windows were before they were sent somewhere, and where they were sent.
+    private var beforeMove: [CGWindowID: CGRect] = [:]
+    private var afterMove: [CGWindowID: CGRect] = [:]
     private var observer: WindowObserver?
     private var pendingSync: DispatchWorkItem?
 
@@ -187,6 +190,33 @@ final class Tiler {
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = false
         NSWorkspace.shared.openApplication(at: url, configuration: configuration)
+    }
+
+    // MARK: Moving the current window
+
+    /// Sends the current window somewhere. Its tile stays its own, so retiling brings it back.
+    /// Returns false when there is nothing to move, or nothing to restore.
+    func move(to placement: Placement) -> Bool {
+        // From the panel, Retile itself may still be in front, so use the last window that had focus.
+        guard let window = WindowSystem.currentWindow() ?? WindowSystem.snapshot().windows.first(where: { $0.id == focus.first }),
+              let display = Display.all().owning(window.frame) else { return false }
+
+        if placement == .restore {
+            guard let frame = beforeMove.removeValue(forKey: window.id) else { return false }
+            afterMove[window.id] = nil
+            place([window.id: frame], [window], on: display)
+            return true
+        }
+        guard var frame = placement.frame(for: window.frame, in: display.usable, gap: config.gap) else { return false }
+        if !window.element.canSet(kAXSizeAttribute) {
+            guard ![.smaller, .larger].contains(placement) else { return false }
+            frame = window.frame.centred(in: frame) // can't fill it, so sit in the middle of it
+        }
+        // Several moves in a row restore to where the window was before the first.
+        if afterMove[window.id] != window.frame { beforeMove[window.id] = window.frame }
+        place([window.id: frame], [window], on: display)
+        afterMove[window.id] = window.element.frame
+        return true
     }
 
     // MARK: Focus

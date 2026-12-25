@@ -118,6 +118,14 @@ enum WindowSystem {
         }
     }
 
+    /// The window in use, resizable or not, unless it is full screen.
+    static func currentWindow() -> Window? {
+        guard let app = NSWorkspace.shared.frontmostApplication, let element = focusedWindow(), let id = element.windowID,
+              element.value("AXFullScreen") != true, element.canSet(kAXPositionAttribute), let frame = element.frame else { return nil }
+        return Window(id: id, pid: app.processIdentifier, element: element, bundleID: app.bundleIdentifier ?? "",
+                      appName: app.localizedName ?? "", title: "", frame: frame)
+    }
+
     static func setHidden(_ hidden: Bool, _ pid: pid_t) {
         AXUIElement.app(pid).set(kAXHiddenAttribute, hidden ? kCFBooleanTrue : kCFBooleanFalse)
     }

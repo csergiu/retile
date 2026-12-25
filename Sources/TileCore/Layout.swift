@@ -135,9 +135,10 @@ public extension CGRect {
     }
 
     func absolute(in container: CGRect) -> CGRect {
-        CGRect(x: (container.minX + minX * container.width).rounded(),
-               y: (container.minY + minY * container.height).rounded(),
-               width: (width * container.width).rounded(), height: (height * container.height).rounded())
+        // Round edges rather than sizes, so neighbours meet and nothing runs past the container.
+        let left = (container.minX + minX * container.width).rounded(), right = (container.minX + maxX * container.width).rounded()
+        let top = (container.minY + minY * container.height).rounded(), bottom = (container.minY + maxY * container.height).rounded()
+        return CGRect(x: left, y: top, width: right - left, height: bottom - top)
     }
 }
 

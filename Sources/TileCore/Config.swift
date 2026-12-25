@@ -4,6 +4,8 @@ import Foundation
 /// config.json. Anything left out keeps its default.
 public struct Config: Codable, Equatable {
     public var tileAutomatically = true
+    /// macOS has the last word on this one, so it is brought up to date when Retile starts.
+    public var openAtLogin = false
     /// Points between windows and around the edge.
     public var gap: CGFloat = 8
     /// Size of the Focus square, as a share of the display's height.
@@ -12,12 +14,13 @@ public struct Config: Codable, Equatable {
 
     public init() {}
 
-    enum CodingKeys: String, CodingKey, CaseIterable { case tileAutomatically, gap, focusHeight, shortcuts }
+    enum CodingKeys: String, CodingKey, CaseIterable { case tileAutomatically, openAtLogin, gap, focusHeight, shortcuts }
 
     public init(from decoder: Decoder) throws {
         try decoder.allowOnly(CodingKeys.self)
         let c = try decoder.container(keyedBy: CodingKeys.self)
         tileAutomatically = try c.decodeIfPresent(Bool.self, forKey: .tileAutomatically) ?? tileAutomatically
+        openAtLogin = try c.decodeIfPresent(Bool.self, forKey: .openAtLogin) ?? openAtLogin
         gap = try c.decodeIfPresent(CGFloat.self, forKey: .gap) ?? gap
         focusHeight = try c.decodeIfPresent(CGFloat.self, forKey: .focusHeight) ?? focusHeight
         shortcuts = try c.decodeIfPresent(Shortcuts.self, forKey: .shortcuts) ?? shortcuts
@@ -32,14 +35,21 @@ public struct Shortcuts: Codable, Equatable {
     public var saveWorkspace = Shortcut("ctrl+alt+cmd+s")!
     /// The first nine workspaces use this with their own number in place of 1.
     public var reloadWorkspace = Shortcut("ctrl+alt+cmd+1")!
+    /// Shortcuts that move the current window. One that is missing here has no shortcut.
+    public var placements = Dictionary(uniqueKeysWithValues: Placement.allCases.compactMap { p in p.defaultShortcut.map { (p, Shortcut($0)!) } })
 
     public init() {}
 
     enum CodingKeys: String, CodingKey, CaseIterable { case retile, focus, saveWorkspace, reloadWorkspace }
 
     public init(from decoder: Decoder) throws {
-        try decoder.allowOnly(CodingKeys.self)
+        try decoder.allowOnly(CodingKeys.self, and: Placement.allCases.map(\.rawValue))
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        let moves = try decoder.container(keyedBy: AnyKey.self)
+        for placement in Placement.allCases {
+            let key = AnyKey(stringValue: placement.rawValue)
+            if moves.contains(key) { placements[placement] = try moves.decodeIfPresent(Shortcut.self, forKey: key) } // null turns it off
+        }
         retile = try c.decodeIfPresent(Shortcut.self, forKey: .retile) ?? retile
         focus = try c.decodeIfPresent(Shortcut.self, forKey: .focus) ?? focus
         saveWorkspace = try c.decodeIfPresent(Shortcut.self, forKey: .saveWorkspace) ?? saveWorkspace
@@ -47,9 +57,19 @@ public struct Shortcuts: Codable, Equatable {
         guard reloadWorkspace.key == "1" else {
             throw FileError("\"reloadWorkspace\" should end in 1, like ctrl+alt+cmd+1. Workspaces 2 to 9 follow from it.")
         }
-        if let twice = ([retile, focus, saveWorkspace] + (1...9).map(workspace)).repeated {
+        if let twice = ([retile, focus, saveWorkspace] + (1...9).map(workspace) + Placement.allCases.compactMap { placements[$0] }).repeated {
             throw FileError("\(twice.text) is used for two shortcuts.")
         }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(retile, forKey: .retile)
+        try c.encode(focus, forKey: .focus)
+        try c.encode(saveWorkspace, forKey: .saveWorkspace)
+        try c.encode(reloadWorkspace, forKey: .reloadWorkspace)
+        var moves = encoder.container(keyedBy: AnyKey.self)
+        for placement in Placement.allCases { try moves.encode(placements[placement], forKey: AnyKey(stringValue: placement.rawValue)) }
     }
 
     public func workspace(_ number: Int) -> Shortcut { Shortcut(modifiers: reloadWorkspace.modifiers, key: "\(number)") }
@@ -92,7 +112,7 @@ public struct Shortcut: Codable, Hashable {
     /// How macOS draws it: ⌃⌥⌘T.
     public var symbols: [String] {
         let marks: [Modifier: String] = [.ctrl: "⌃", .alt: "⌥", .shift: "⇧", .cmd: "⌘"]
-        let named = ["space": "Space", "return": "↩", "tab": "⇥", "escape": "⎋", "left": "←", "right": "→", "up": "↑", "down": "↓"]
+        let named = ["space": "Space", "return": "↩", "tab": "⇥", "escape": "⎋", "delete": "⌫", "left": "←", "right": "→", "up": "↑", "down": "↓"]
         return Modifier.allCases.filter(modifiers.contains).map { marks[$0]! } + [named[key] ?? key.uppercased()]
     }
 
@@ -103,7 +123,7 @@ public struct Shortcut: Codable, Hashable {
         "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12, "w": 13, "e": 14, "r": 15,
         "y": 16, "t": 17, "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23, "=": 24, "9": 25, "7": 26, "-": 27, "8": 28, "0": 29,
         "]": 30, "o": 31, "u": 32, "[": 33, "i": 34, "p": 35, "return": 36, "l": 37, "j": 38, "'": 39, "k": 40, ";": 41, "\\": 42,
-        ",": 43, "/": 44, "n": 45, "m": 46, ".": 47, "tab": 48, "space": 49, "`": 50, "escape": 53,
+        ",": 43, "/": 44, "n": 45, "m": 46, ".": 47, "tab": 48, "space": 49, "`": 50, "delete": 51, "escape": 53,
         "f1": 122, "f2": 120, "f3": 99, "f4": 118, "f5": 96, "f6": 97, "f7": 98, "f8": 100, "f9": 101, "f10": 109, "f11": 103, "f12": 111,
         "left": 123, "right": 124, "down": 125, "up": 126,
     ]

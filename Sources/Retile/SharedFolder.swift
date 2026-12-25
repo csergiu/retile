@@ -62,14 +62,39 @@ final class SharedFolder {
         }
     }
 
-    /// Writes a file, taking in any edit that arrived first. Refuses to replace one that still has a mistake in it.
-    func write<T: Encodable>(_ value: @autoclosure () -> T, to file: File) throws {
-        check(file)
-        if let error = errors[file] { throw FileError("\(file.rawValue) has a mistake that needs fixing first. \(error)") }
-        let data = try readableJSON(value())
-        guard data != read(file) else { return }
-        seen[file] = data
-        try data.write(to: path(file), options: .atomic)
+    /// Writes a file. `value` may be worked out more than once.
+    /// Takes in any edit that arrived first, and refuses to replace one that still has a mistake in it.
+    func write<T: Encodable>(_ value: @autoclosure () throws -> T, to file: File) throws {
+        while true {
+            check(file)
+            if let error = errors[file] { throw FileError("\(file.rawValue) has a mistake that needs fixing first. \(error)") }
+            let data = try readableJSON(try value())
+            // Working out the value takes time. If an edit arrived meanwhile, take it in and start again.
+            let current = read(file)
+            guard current == nil || current == seen[file] else { continue }
+            guard data != current else { return }
+            if try swapIn(data, for: file, expecting: current) {
+                seen[file] = data
+                return
+            }
+        }
+    }
+
+    /// Replaces a file in one step, then looks at what it replaced. If that was an edit nobody has read yet,
+    /// puts it back and returns false, so an edit can't be lost however close the timing.
+    private func swapIn(_ data: Data, for file: File, expecting old: Data?) throws -> Bool {
+        let target = path(file)
+        guard old != nil else { try data.write(to: target, options: .atomic); return true }
+        let spare = target.deletingLastPathComponent().appending(path: ".\(file.rawValue).new")
+        try data.write(to: spare)
+        defer { try? FileManager.default.removeItem(at: spare) }
+        func swap() throws {
+            guard renamex_np(spare.path, target.path, UInt32(RENAME_SWAP)) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        }
+        try swap()
+        if try Data(contentsOf: spare) == old { return true }
+        try swap()
+        return false
     }
 
     /// Forgets a mistake so the file can be written again.

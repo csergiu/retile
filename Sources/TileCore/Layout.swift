@@ -118,9 +118,9 @@ public extension CGRect {
         return (parts.slice, parts.remainder)
     }
 
-    /// The Focus square: `share` of the height, centred, and never wider than the display.
-    func centredSquare(share: CGFloat) -> CGRect {
-        let side = min(height * share, width).rounded()
+    /// The Focus square, centred: `share` of the height left inside the tiling gap, and never wider than that area.
+    func centredSquare(share: CGFloat, gap: CGFloat = 0) -> CGRect {
+        let side = min((height - 2 * gap) * share, width - 2 * gap).rounded()
         return CGRect(x: 0, y: 0, width: side, height: side).centred(in: self)
     }
 

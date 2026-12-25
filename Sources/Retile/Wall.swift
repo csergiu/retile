@@ -61,7 +61,7 @@ struct Wall: View {
         case .retile:
             return screen.isActive ? model.retiled[window.id] ?? window.frame : window.frame
         case .focus where isCurrent && !model.focusing:
-            return usable.centredSquare(share: model.config.focusHeight).relative(to: usable)
+            return usable.centredSquare(share: model.config.focusHeight, gap: model.config.gap).relative(to: usable)
         case .move(.restore) where isCurrent:
             return model.restored ?? window.frame
         case .move(let placement) where isCurrent:

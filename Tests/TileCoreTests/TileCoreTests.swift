@@ -93,6 +93,7 @@ final class TileCoreTests: XCTestCase {
 
     func testFocusSquareIsCentredAndFits() {
         XCTAssertEqual(screen.centredSquare(share: 0.8), CGRect(x: 400, y: 125, width: 800, height: 800))
+        XCTAssertEqual(screen.centredSquare(share: 1, gap: 8), CGRect(x: 308, y: 33, width: 984, height: 984)) // as tall as a tile
         let portrait = CGRect(x: 0, y: 0, width: 600, height: 1000)
         XCTAssertEqual(portrait.centredSquare(share: 0.8), CGRect(x: 0, y: 200, width: 600, height: 600))
     }

@@ -266,7 +266,7 @@ final class Tiler {
         let siblings = snapshot.windows.filter { $0.pid == window.pid && $0.id != window.id }
         focusing = Focus(window: window, frame: window.frame, hiddenApps: Array(apps), minimized: siblings)
 
-        place([window.id: display.usable.centredSquare(share: config.focusHeight)], [window], on: display)
+        place([window.id: display.usable.centredSquare(share: config.focusHeight, gap: config.gap)], [window], on: display)
         // A window that can't be that size still belongs in the middle.
         if let actual = window.element.frame { window.element.setOrigin(actual.centred(in: display.usable).origin) }
         siblings.forEach { $0.element.set(kAXMinimizedAttribute, kCFBooleanTrue) }

@@ -45,8 +45,8 @@ final class Tiler {
         let focus: Focus
         let windows: Set<CGWindowID>
         let deadline = Date().addingTimeInterval(1.5)
-        /// When the blur is up and the windows behind it have been told to come back.
-        let covered = Date().addingTimeInterval(Tiler.cover + 0.05)
+        /// When the stage is up and the windows behind it have been told to come back.
+        let covered = Date().addingTimeInterval(Tiler.cover)
         /// Until then its position is somewhere on the way.
         var arrived: Bool
         var reordered = false
@@ -83,6 +83,7 @@ final class Tiler {
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
             for key in self.spaces.keys { self.spaces[key]!.tiled = false }
+            if let window = self.focusing?.window { self.backdrop.rebuild(behind: window.id) }
             self.scheduleSync()
         }
         rescueTuckedWindows()
@@ -291,12 +292,11 @@ final class Tiler {
             // A window that can't be that size still belongs in the middle.
             window.element.setOrigin(actual.centred(in: display.usable).origin)
         }
-        // The rest goes away behind the blur.
+        // The rest goes away behind the stage, once it covers the screen.
         let clear = { [weak self] in
             guard self?.focusing?.window.id == window.id else { return }
             apps.forEach { WindowSystem.setHidden(true, $0) }
             siblings.forEach { Self.tuckAway($0, displays) }
-            self?.liftBackdrop(whenGone: apps, focus: window.id)
         }
         if animates {
             backdrop.show(behind: window.id, duration: Self.cover)
@@ -316,8 +316,8 @@ final class Tiler {
         endFocus(animated: false)
     }
 
-    /// How long the blur takes to cover the screen.
-    fileprivate static let cover = 0.16
+    /// How long the stage takes to go dark.
+    fileprivate static let cover = 0.24
 
     /// Leaves one point of the window on screen, which macOS insists on, at a bottom corner with no display beyond it.
     private static func tuckAway(_ window: Window, _ displays: [Display]) {
@@ -341,26 +341,15 @@ final class Tiler {
         }
     }
 
-    /// Lifts the blur once everything behind it has gone, so nobody sees it go.
-    private func liftBackdrop(whenGone apps: Set<pid_t>, focus id: CGWindowID, until deadline: Date = Date().addingTimeInterval(0.8)) {
-        guard focusing?.window.id == id else { return }
-        if WindowSystem.windowList(.optionOnScreenOnly).contains(where: { apps.contains($0.pid) }), Date() < deadline {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
-                self?.liftBackdrop(whenGone: apps, focus: id, until: deadline)
-            }
-        } else {
-            backdrop.hide(duration: 0.35)
-        }
-    }
-
     func endFocus(animated: Bool = true, then: @escaping () -> Void = {}) {
         guard let focus = focusing else { return }
         focusing = nil
         let isMinimized = focus.window.element.value(kAXMinimizedAttribute) == true
         let smooth = animated && animates && !isMinimized && focus.window.element.frame != nil
-        if smooth { backdrop.show(behind: focus.window.id, duration: Self.cover) } else { backdrop.remove() }
+        let wasDark = Date().timeIntervalSince(focus.began) > Self.cover
+        if smooth { backdrop.show(behind: focus.window.id, duration: Self.cover) } else { backdrop.hide(duration: animated ? 0.35 : 0) }
 
-        // Everything comes back behind the blur, which lifts when it is all in place.
+        // Everything comes back behind the stage, which lifts when it is all in place.
         let bringBack = {
             focus.hiddenApps.forEach { WindowSystem.setHidden(false, $0) }
             for window in focus.siblings {
@@ -368,7 +357,7 @@ final class Tiler {
                 window.element.setOrigin(window.frame.origin)
             }
         }
-        if smooth { DispatchQueue.main.asyncAfter(deadline: .now() + Self.cover, execute: bringBack) } else { bringBack() }
+        if smooth && !wasDark { DispatchQueue.main.asyncAfter(deadline: .now() + Self.cover, execute: bringBack) } else { bringBack() }
 
         var arrived = false
         if let display = Display.all().owning(focus.frame) {
@@ -405,7 +394,7 @@ final class Tiler {
             if window.element.value(kAXMinimizedAttribute) == false { AXUIElementPerformAction(window.element, kAXRaiseAction as CFString) }
         }
 
-        // Windows can come back in front. Keep the blur over them until they are all there.
+        // Windows can come back in front. Keep the stage over them until they are all there.
         let ours = current.windows.union(current.focus.siblings.map(\.id))
         if let first = frontToBack.first(where: { ours.contains($0) || $0 == window.id }), first != window.id,
            window.element.value(kAXMinimizedAttribute) == false, NSWorkspace.shared.frontmostApplication?.processIdentifier == window.pid || !current.arrived {
@@ -605,7 +594,7 @@ final class Tiler {
         let app = AXUIElement.app(window.pid), enhanced = "AXEnhancedUserInterface"
         let wasEnhanced = app.value(enhanced) == true
         if wasEnhanced { app.set(enhanced, kCFBooleanFalse) }
-        glides[window.id] = Glide(window, from: start, to: frame, duration: 0.42, framesPerSecond: display.framesPerSecond) { [weak self] arrived in
+        glides[window.id] = Glide(window, from: start, to: frame, duration: 0.6, framesPerSecond: display.framesPerSecond) { [weak self] arrived in
             if arrived { self?.place([window.id: frame], [window], on: display) }
             if wasEnhanced { app.set(enhanced, kCFBooleanTrue) }
             then(arrived)

@@ -1,19 +1,15 @@
 import AppKit
 
-/// A blur that comes up behind one window, so everything else can go away unseen.
+/// The dark stage behind the focused window. It hides everything else coming and going, and stays up during Focus.
+/// A plain colour rather than a blur, because macOS draws blurs as flat gray when Reduce Transparency is on.
 final class Backdrop {
     private var panes: [NSWindow] = []
 
     func show(behind id: CGWindowID, duration: TimeInterval) {
-        remove()
+        guard panes.isEmpty else { return keep(behind: id) }
         panes = NSScreen.screens.map { screen in
             let pane = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
-            let blur = NSVisualEffectView()
-            blur.material = .fullScreenUI
-            blur.state = .active
-            pane.contentView = blur
-            pane.isOpaque = false
-            pane.backgroundColor = .clear
+            pane.backgroundColor = NSColor(displayP3Red: 0.035, green: 0.05, blue: 0.13, alpha: 1) // the icon's ink
             pane.isReleasedWhenClosed = false
             pane.ignoresMouseEvents = true
             pane.animationBehavior = .none
@@ -23,7 +19,7 @@ final class Backdrop {
             pane.order(.below, relativeTo: Int(id))
             return pane
         }
-        fade(to: 1, duration)
+        fade(panes, to: 1, duration)
     }
 
     /// Puts it back right behind the window, over anything that has turned up since.
@@ -36,16 +32,19 @@ final class Backdrop {
         fade(leaving, to: 0, duration) { leaving.forEach { $0.close() } }
     }
 
-    func remove() {
+    /// Fits the stage to the displays after they change.
+    func rebuild(behind id: CGWindowID) {
+        guard !panes.isEmpty else { return }
         panes.forEach { $0.close() }
         panes = []
+        show(behind: id, duration: 0)
     }
 
-    private func fade(_ windows: [NSWindow]? = nil, to alpha: CGFloat, _ duration: TimeInterval, then: @escaping () -> Void = {}) {
+    private func fade(_ windows: [NSWindow], to alpha: CGFloat, _ duration: TimeInterval, then: @escaping () -> Void = {}) {
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = duration
-            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            (windows ?? panes).forEach { $0.animator().alphaValue = alpha }
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            windows.forEach { $0.animator().alphaValue = alpha }
         }, completionHandler: then)
     }
 }

@@ -35,7 +35,7 @@ final class Glide {
 
         while true {
             let now = CACurrentMediaTime(), time = min((now - began) / duration, 1)
-            var step = start.moved(towards: end, by: Self.spring(time))
+            var step = start.moved(towards: end, by: Self.settle(time))
             // Moving is cheap for any app, resizing isn't. So a slow app takes its new size at once and only the move is animated.
             if jump { step = end.offsetBy(dx: (step.midX - end.midX).rounded(), dy: (step.midY - end.midY).rounded()) }
 
@@ -55,9 +55,9 @@ final class Glide {
         }
     }
 
-    /// Sets off quickly and settles without a bounce, from 0 to 1.
-    static func spring(_ time: Double) -> Double {
-        let pull = 7.5
+    /// Sets off quickly and stops without overshooting, from 0 to 1.
+    static func settle(_ time: Double) -> Double {
+        let pull = 9.0
         func rise(_ t: Double) -> Double { 1 - (1 + pull * t) * exp(-pull * t) }
         return rise(time) / rise(1)
     }

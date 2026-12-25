@@ -118,6 +118,16 @@ public extension CGRect {
         return (parts.slice, parts.remainder)
     }
 
+    /// The Focus square: `share` of the height, centred, and never wider than the display.
+    func centredSquare(share: CGFloat) -> CGRect {
+        let side = min(height * share, width).rounded()
+        return CGRect(x: 0, y: 0, width: side, height: side).centred(in: self)
+    }
+
+    func centred(in container: CGRect) -> CGRect {
+        CGRect(x: (container.midX - width / 2).rounded(), y: (container.midY - height / 2).rounded(), width: width, height: height)
+    }
+
     /// This rect as fractions of `container`, and back again.
     func relative(to container: CGRect) -> CGRect {
         CGRect(x: (minX - container.minX) / container.width, y: (minY - container.minY) / container.height,

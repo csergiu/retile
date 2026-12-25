@@ -91,6 +91,12 @@ final class TileCoreTests: XCTestCase {
         XCTAssertEqual(l, before)
     }
 
+    func testFocusSquareIsCentredAndFits() {
+        XCTAssertEqual(screen.centredSquare(share: 0.8), CGRect(x: 400, y: 125, width: 800, height: 800))
+        let portrait = CGRect(x: 0, y: 0, width: 600, height: 1000)
+        XCTAssertEqual(portrait.centredSquare(share: 0.8), CGRect(x: 0, y: 200, width: 600, height: 600))
+    }
+
     func testMatchPrefersTitleThenApp() {
         func s(_ b: String, _ t: String) -> SavedWindow { .init(bundleID: b, appName: b, title: t, frame: .zero) }
         let m = matchWindows([0: s("web", "Gone"), 1: s("web", "Docs"), 2: s("mail", "Inbox")],

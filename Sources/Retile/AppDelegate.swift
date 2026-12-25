@@ -47,6 +47,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
             self?.alert("Some windows in “\(name)” weren’t reloaded",
                         "No window was available on this space for \(apps.formatted()). It may be on another space, or no longer installed.")
         }
+        tiler.onFocusChange = { [weak self] in
+            guard let self else { return }
+            self.model.focusing = self.tiler.isFocusing
+            self.statusItem.button?.image = self.tiler.isFocusing ? Style.focusIcon : Style.menuBarIcon
+        }
         waitForAccess()
         if !Defaults.shared.bool(forKey: "guideSeen") { showGuide() }
     }
@@ -60,6 +65,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         } else {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.waitForAccess() }
         }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        tiler.endFocus() // never quit with windows hidden
     }
 
     private var hasAccess: Bool {
@@ -81,6 +90,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     private func registerHotKeys() {
         var shortcuts: [(key: Int, action: () -> Void)] = [
             (kVK_ANSI_T, { [weak self] in self?.retile() }),
+            (kVK_ANSI_F, { [weak self] in self?.toggleFocus() }),
             (kVK_ANSI_S, { [weak self] in self?.saveWorkspace() }),
         ]
         for (key, workspace) in zip(HotKeys.digits, store.workspaces) {
@@ -178,6 +188,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     func retile() {
         if let demo = model.retileDemo, guide?.isKeyWindow == true { return demo() }
         if !tiler.retile() { NSSound.beep() } // full-screen Spaces have nothing to tile
+    }
+
+    func toggleFocus() {
+        if !tiler.toggleFocus() { NSSound.beep() } // nothing to focus on
     }
 
     func setAutomatic(_ on: Bool) {

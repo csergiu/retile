@@ -68,13 +68,13 @@ enum WindowSystem {
     }
 
     #if DEBUG
-    /// Limits the app to one bundle ID so it can be tried without touching real windows.
+    /// Limits the app to bundle IDs with this prefix so it can be tried without touching real windows.
     static let only = ProcessInfo.processInfo.environment["RETILE_ONLY"]
     #endif
 
     static func manages(_ app: NSRunningApplication) -> Bool {
         #if DEBUG
-        if let only, app.bundleIdentifier != only { return false }
+        if let only, app.bundleIdentifier?.hasPrefix(only) != true { return false }
         #endif
         return app.activationPolicy == .regular && app.processIdentifier != getpid() && !app.isTerminated
     }
@@ -116,6 +116,10 @@ enum WindowSystem {
                   let id = info[kCGWindowNumber] as? CGWindowID, let pid = info[kCGWindowOwnerPID] as? pid_t else { return nil }
             return (id, pid)
         }
+    }
+
+    static func setHidden(_ hidden: Bool, _ pid: pid_t) {
+        AXUIElement.app(pid).set(kAXHiddenAttribute, hidden ? kCFBooleanTrue : kCFBooleanFalse)
     }
 
     static func focusedWindow() -> AXUIElement? {

@@ -25,9 +25,29 @@ final class Tiler {
         get { Defaults.shared.object(forKey: "automatic") as? Bool ?? true }
         set {
             Defaults.shared.set(newValue, forKey: "automatic")
-            if newValue { retile() }
+            if newValue && !isFocusing { retile() }
         }
     }
+
+    /// One window centred on its own, and what it takes to put everything back.
+    private struct Focus {
+        let window: Window
+        /// Where the window was before.
+        let frame: CGRect
+        let hiddenApps: [pid_t]
+        let minimized: [Window]
+    }
+
+    /// Focus ended, but hidden windows take a moment to come back.
+    private struct Returning {
+        let window: Window
+        let windows: Set<CGWindowID>
+        let deadline = Date().addingTimeInterval(1.5)
+        var then: () -> Void = {}
+    }
+
+    var isFocusing: Bool { focusing != nil }
+    var onFocusChange: () -> Void = {}
 
     /// Told which apps could not be placed when a reload finishes incomplete.
     var onIncompleteReload: (_ workspace: String, _ apps: [String]) -> Void = { _, _ in }
@@ -35,7 +55,11 @@ final class Tiler {
     private var spaces: [SpaceKey: SpaceState] = [:]
     private var owners: [CGWindowID: pid_t] = [:]
     private var focus: [CGWindowID] = []
+    private var focusing: Focus?
+    private var returning: Returning?
     private var reload: Reload?
+    /// How many times each window has been placed, so a late correction never undoes a newer move.
+    private var placements: [CGWindowID: Int] = [:]
     private var observer: WindowObserver?
     private var pendingSync: DispatchWorkItem?
 
@@ -54,6 +78,7 @@ final class Tiler {
     /// Puts every window on the active Space back in a tile. A window dragged onto another tile takes it.
     @discardableResult
     func retile() -> Bool {
+        if leavingFocus(then: { [weak self] in self?.retile() }) { return true }
         reload = nil
         let (snapshot, displays) = sync(moving: false)
         guard let display = activeDisplay(displays), !Spaces.isFullScreen(display.space), var state = spaces[display.key] else { return false }
@@ -83,6 +108,7 @@ final class Tiler {
     }
 
     func reload(_ workspace: Workspace) {
+        if leavingFocus(then: { [weak self] in self?.reload(workspace) }) { return }
         let displays = Display.all()
         guard let main = displays.first else { return }
         let targets = workspace.displays.enumerated().map { i, saved in
@@ -128,6 +154,89 @@ final class Tiler {
         NSWorkspace.shared.openApplication(at: url, configuration: configuration)
     }
 
+    // MARK: Focus
+
+    /// Centres the current window in a square and hides the rest, or puts everything back.
+    /// Returns false when there is no window to focus on.
+    @discardableResult
+    func toggleFocus() -> Bool {
+        if focusing != nil { endFocus(); return true }
+        if returning != nil { returning!.then = { [weak self] in self?.toggleFocus() }; return true }
+
+        let (snapshot, displays) = sync(moving: false)
+        // From the panel, Retile itself is in front, so use the last window that had focus.
+        let current = WindowSystem.focusedWindow()?.windowID ?? focus.first
+        guard let window = snapshot.windows.first(where: { $0.id == current }),
+              let display = displays.owning(window.frame) else { return false }
+        reload = nil
+
+        let apps = Set(WindowSystem.windowList(.optionOnScreenOnly).map(\.pid)).filter { pid in
+            pid != window.pid && NSRunningApplication(processIdentifier: pid).map(WindowSystem.manages) == true
+        }
+        // Hiding works on whole apps, so the app's own other windows are minimized instead.
+        let siblings = snapshot.windows.filter { $0.pid == window.pid && $0.id != window.id }
+        focusing = Focus(window: window, frame: window.frame, hiddenApps: Array(apps), minimized: siblings)
+
+        place([window.id: display.usable.centredSquare(share: 0.8)], [window], on: display)
+        // A window that can't be that size still belongs in the middle.
+        if let actual = window.element.frame { window.element.setOrigin(actual.centred(in: display.usable).origin) }
+        siblings.forEach { $0.element.set(kAXMinimizedAttribute, kCFBooleanTrue) }
+        apps.forEach { WindowSystem.setHidden(true, $0) }
+        onFocusChange()
+        return true
+    }
+
+    func endFocus(then: @escaping () -> Void = {}) {
+        guard let focus = focusing else { return }
+        focusing = nil
+        focus.minimized.forEach { $0.element.set(kAXMinimizedAttribute, kCFBooleanFalse) }
+        focus.hiddenApps.forEach { WindowSystem.setHidden(false, $0) }
+        if let display = Display.all().owning(focus.frame) { place([focus.window.id: focus.frame], [focus.window], on: display) }
+
+        let expected = Set(spaces.values.flatMap(\.layout.ids)).filter { id in
+            owners[id].map { focus.hiddenApps.contains($0) } == true || focus.minimized.contains { $0.id == id }
+        }
+        returning = Returning(window: focus.window, windows: expected, then: then)
+        onFocusChange()
+        waitForReturn()
+    }
+
+    /// Leaves tiling paused until the windows are back, so their tiles are still theirs.
+    private func waitForReturn() {
+        guard let current = returning else { return }
+        let onScreen = Set(WindowSystem.windowList(.optionOnScreenOnly).map(\.id))
+        guard current.windows.isSubset(of: onScreen) || Date() > current.deadline else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.waitForReturn() }
+            return
+        }
+        returning = nil
+        // Windows coming out of the Dock take over their app, so make the one you were using current again.
+        // Skip it if you minimized it or moved on: raising would bring it back.
+        let window = current.window
+        if NSWorkspace.shared.frontmostApplication?.processIdentifier == window.pid,
+           window.element.value(kAXMinimizedAttribute) == false {
+            window.element.set(kAXMainAttribute, kCFBooleanTrue)
+            AXUIElementPerformAction(window.element, kAXRaiseAction as CFString)
+        }
+        sync()
+        current.then()
+    }
+
+    /// Runs `action` once Focus is over and the windows are back. Returns false if there is nothing to wait for.
+    private func leavingFocus(then action: @escaping () -> Void) -> Bool {
+        if focusing != nil { endFocus(then: action); return true }
+        if returning != nil { returning!.then = action; return true }
+        return false
+    }
+
+    /// Closing, minimizing or hiding the focused window ends Focus, so you are never left with an empty screen.
+    private func checkFocus() {
+        guard let window = focusing?.window else { return }
+        let exists = WindowSystem.windowList(.optionAll).contains { $0.id == window.id }
+        let hidden = NSRunningApplication(processIdentifier: window.pid)?.isHidden ?? true
+        if !exists || hidden || window.element.windowID == nil || window.element.value(kAXMinimizedAttribute) == true { endFocus() }
+    }
+
     // MARK: Following window changes
 
     private func scheduleSync(after delay: TimeInterval = 0.12, settle: Bool = true) {
@@ -149,6 +258,9 @@ final class Tiler {
         let snapshot = WindowSystem.snapshot(), displays = Display.all()
         observer?.watchForClose(snapshot.windows)
         defer { noteFocus() }
+        // Hidden windows are not closed ones: leave every layout alone until they are back.
+        if focusing != nil { checkFocus(); return (snapshot, displays) }
+        if returning != nil { return (snapshot, displays) }
 
         var members: [SpaceKey: [Window]] = [:]
         let showing = Set(displays.map(\.space))
@@ -274,13 +386,15 @@ final class Tiler {
         for window in windows {
             guard let frame = frames[window.id] else { continue }
             WindowSystem.setFrame(frame, of: window, within: display.usable)
+            placements[window.id, default: 0] += 1
             if let actual = window.element.frame { settled.append((window, frame, actual)) }
         }
         guard !settled.isEmpty else { return }
+        let placed = placements
         // Apps that have just opened a window sometimes put it back where they remember it. Correct that once.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
             guard NSEvent.pressedMouseButtons & 1 == 0 else { return }
-            for (window, frame, actual) in settled where window.element.frame != actual {
+            for (window, frame, actual) in settled where self?.placements[window.id] == placed[window.id] && window.element.frame != actual {
                 WindowSystem.setFrame(frame, of: window, within: display.usable)
             }
         }

@@ -6,6 +6,7 @@ import TileCore
 final class Model {
     var allowed = false
     var automatic = true
+    var focusing = false
     var workspaces: [Workspace] = []
     /// The windows on screen when the panel opened.
     var current: [SavedDisplay] = []
@@ -61,6 +62,17 @@ struct Panel: View {
             }
             .buttonStyle(MainButton())
             .accessibilityLabel("Retile Active Space")
+            Toggle(isOn: Binding(get: { model.focusing }, set: { _ in app.dismissPanel { app.toggleFocus() } })) {
+                HStack {
+                    Text("Focus on current window")
+                    Spacer()
+                    Text("⌃⌥⌘F").foregroundStyle(.secondary)
+                }
+            }
+            .toggleStyle(.switch)
+            .accessibilityLabel("Focus on current window")
+            .controlSize(.small)
+            .tint(Style.cobaltLight)
             Toggle(isOn: Binding(get: { model.automatic }, set: { app.setAutomatic($0) })) {
                 Text("Tile automatically").frame(maxWidth: .infinity, alignment: .leading)
             }

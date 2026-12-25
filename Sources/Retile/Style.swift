@@ -12,6 +12,21 @@ enum Style {
 
     static let wall = LinearGradient(colors: [cobaltLight, cobaltDark], startPoint: .top, endPoint: .bottom)
 
+    /// Shown while Focus is on: one window in the middle of an empty screen.
+    static let focusIcon: NSImage = {
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { _ in
+            NSColor.black.set()
+            let screen = NSBezierPath(roundedRect: NSRect(x: 1.75, y: 2.75, width: 14.5, height: 12.5), xRadius: 2.5, yRadius: 2.5)
+            screen.lineWidth = 1.5
+            screen.stroke()
+            NSBezierPath(roundedRect: NSRect(x: 6, y: 6, width: 6, height: 6), xRadius: 1.4, yRadius: 1.4).fill()
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = "Retile, Focus is on"
+        return image
+    }()
+
     /// The icon's shapes, as a template image for the menu bar.
     static let menuBarIcon: NSImage = {
         let image = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { _ in

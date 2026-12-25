@@ -5,6 +5,7 @@ A menu bar tiling window manager for macOS 14 and later.
 - **Automatic tiling.** A new window splits the tile of the window you were using. Closing one gives its space back.
 - **Free windows.** Windows are resized to fit, never held in place. Move or resize one and it stays there until its own tile changes or you retile.
 - **Retile Active Space** (`⌃⌥⌘T`) puts every window back in a tile. Drag a window onto another tile first and they swap.
+- **Focus** (`⌃⌥⌘F`) centers the current window in a square at 80% of the screen height and hides the rest. Press it again to put everything back.
 - **Workspaces.** `⌃⌥⌘S` saves the windows on the current space. `⌃⌥⌘1`–`9` reload them, opening apps that aren't running.
 
 ## Build
@@ -25,7 +26,7 @@ that identifier would share it, so sign with a Developer ID before distributing.
     RETILE_ONLY=local.retile-fixture RETILE_DATA=/tmp/retile build/Retile.app/Contents/MacOS/Retile
 
 Debug builds also accept `RETILE_DEFAULTS` (a separate settings domain), `RETILE_DARK=1`, and `RETILE_ACCESS_FILE`
-(acts as if access is off until that file exists). `RETILE_ONLY` limits a debug build to the test windows in `build/Fixture.app`. Commands are listed in
+(acts as if access is off until that file exists). `RETILE_ONLY` limits a debug build to apps whose bundle ID starts with it, such as the test windows in `build/Fixture.app`. Commands are listed in
 `Sources/Fixture/main.swift`.
 
 ## Code

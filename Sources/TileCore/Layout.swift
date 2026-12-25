@@ -128,6 +128,12 @@ public extension CGRect {
         CGRect(x: (container.midX - width / 2).rounded(), y: (container.midY - height / 2).rounded(), width: width, height: height)
     }
 
+    /// Part of the way to another rect, on whole points.
+    func moved(towards end: CGRect, by share: CGFloat) -> CGRect {
+        func mix(_ a: CGFloat, _ b: CGFloat) -> CGFloat { (a + (b - a) * share).rounded() }
+        return CGRect(x: mix(minX, end.minX), y: mix(minY, end.minY), width: mix(width, end.width), height: mix(height, end.height))
+    }
+
     /// This rect as fractions of `container`, and back again.
     func relative(to container: CGRect) -> CGRect {
         CGRect(x: (minX - container.minX) / container.width, y: (minY - container.minY) / container.height,

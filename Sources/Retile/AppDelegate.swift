@@ -72,7 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        tiler.endFocus() // never quit with windows hidden
+        tiler.endFocus(animated: false) // never quit with windows hidden
         folder?.remove(.layout) // it only means something while Retile is running
     }
 

@@ -41,6 +41,8 @@ final class Tiler {
         let window: Window
         let windows: Set<CGWindowID>
         let deadline = Date().addingTimeInterval(1.5)
+        /// Until then its position is somewhere on the way.
+        var arrived: Bool
         var then: () -> Void = {}
     }
 
@@ -64,6 +66,7 @@ final class Tiler {
     /// Where windows were before they were sent somewhere, and where they were sent.
     private var beforeMove: [CGWindowID: CGRect] = [:]
     private var afterMove: [CGWindowID: CGRect] = [:]
+    private let backdrop = Backdrop()
     private var observer: WindowObserver?
     private var pendingSync: DispatchWorkItem?
 
@@ -266,28 +269,49 @@ final class Tiler {
         let siblings = snapshot.windows.filter { $0.pid == window.pid && $0.id != window.id }
         focusing = Focus(window: window, frame: window.frame, hiddenApps: Array(apps), minimized: siblings)
 
-        place([window.id: display.usable.centredSquare(share: config.focusHeight, gap: config.gap)], [window], on: display)
-        // A window that can't be that size still belongs in the middle.
-        if let actual = window.element.frame { window.element.setOrigin(actual.centred(in: display.usable).origin) }
-        siblings.forEach { $0.element.set(kAXMinimizedAttribute, kCFBooleanTrue) }
         if id != nil { NSRunningApplication(processIdentifier: window.pid)?.activate() }
-        apps.forEach { WindowSystem.setHidden(true, $0) }
+        let square = display.usable.centredSquare(share: config.focusHeight, gap: config.gap)
+        if animates { backdrop.show(behind: window.id, duration: 0.2) }
+        glide(window, to: square, on: display) { [weak self] arrived in
+            guard let self, self.focusing?.window.id == window.id else { return }
+            // A window that can't be that size still belongs in the middle.
+            if arrived, let actual = window.element.frame { window.element.setOrigin(actual.centred(in: display.usable).origin) }
+            siblings.forEach { $0.element.set(kAXMinimizedAttribute, kCFBooleanTrue) }
+            apps.forEach { WindowSystem.setHidden(true, $0) }
+            // Give them a moment to go before the blur lifts.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+                if self?.focusing?.window.id == window.id { self?.backdrop.hide(duration: 0.25) }
+            }
+        }
         onFocusChange()
         onLayoutChange()
         return true
     }
 
-    func endFocus(then: @escaping () -> Void = {}) {
+    func endFocus(animated: Bool = true, then: @escaping () -> Void = {}) {
         guard let focus = focusing else { return }
         focusing = nil
-        focus.minimized.forEach { $0.element.set(kAXMinimizedAttribute, kCFBooleanFalse) }
+        backdrop.hide(duration: 0.15)
+        // Coming out of the Dock keeps an app too busy to glide, so its other windows wait until this one has arrived.
+        let bringBack = { focus.minimized.forEach { $0.element.set(kAXMinimizedAttribute, kCFBooleanFalse) } }
         focus.hiddenApps.forEach { WindowSystem.setHidden(false, $0) }
-        if let display = Display.all().owning(focus.frame) { place([focus.window.id: focus.frame], [focus.window], on: display) }
+        var arrived = false
+        if let display = Display.all().owning(focus.frame) {
+            let isMinimized = focus.window.element.value(kAXMinimizedAttribute) == true
+            glide(focus.window, to: focus.frame, on: display, animated: animated && !isMinimized) { [weak self] _ in
+                bringBack()
+                arrived = true
+                self?.returning?.arrived = true
+            }
+        } else {
+            bringBack()
+            arrived = true
+        }
 
         let expected = Set(spaces.values.flatMap(\.layout.ids)).filter { id in
             owners[id].map { focus.hiddenApps.contains($0) } == true || focus.minimized.contains { $0.id == id }
         }
-        returning = Returning(window: focus.window, windows: expected, then: then)
+        returning = Returning(window: focus.window, windows: expected, arrived: arrived, then: then)
         onFocusChange()
         waitForReturn()
     }
@@ -296,7 +320,7 @@ final class Tiler {
     private func waitForReturn() {
         guard let current = returning else { return }
         let onScreen = Set(WindowSystem.windowList(.optionOnScreenOnly).map(\.id))
-        guard current.windows.isSubset(of: onScreen) || Date() > current.deadline else {
+        guard current.arrived && current.windows.isSubset(of: onScreen) || Date() > current.deadline else {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.waitForReturn() }
             return
         }
@@ -470,6 +494,44 @@ final class Tiler {
         if let frame = WindowSystem.focusedWindow()?.frame { return displays.owning(frame) }
         let mouse = CGEvent(source: nil)?.location ?? .zero
         return displays.first { $0.full.contains(mouse) } ?? displays.first
+    }
+
+    private var animates: Bool { !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+
+    /// Moves a window over a quarter of a second, then places it properly. Anything else that places the window takes over.
+    private func glide(_ window: Window, to frame: CGRect, on display: Display, animated: Bool = true, then: @escaping (_ arrived: Bool) -> Void) {
+        guard animated, animates, let start = window.element.frame, start != frame else {
+            place([window.id: frame], [window], on: display)
+            return then(true)
+        }
+        placements[window.id, default: 0] += 1
+        let turn = placements[window.id], duration = 0.26
+        var began: TimeInterval?
+        let app = AXUIElement.app(window.pid), enhanced = "AXEnhancedUserInterface"
+        let wasEnhanced = app.value(enhanced) == true
+        if wasEnhanced { app.set(enhanced, kCFBooleanFalse) }
+
+        let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] timer in
+            guard let self, self.placements[window.id] == turn else {
+                timer.invalidate()
+                if wasEnhanced { app.set(enhanced, kCFBooleanTrue) }
+                return then(false)
+            }
+            // Goes by the clock, so an app that is slow to resize skips steps instead of dragging on.
+            let now = CACurrentMediaTime()
+            began = began ?? now
+            let time = min((now - began!) / duration, 1)
+            guard time < 1 else {
+                timer.invalidate()
+                self.place([window.id: frame], [window], on: display)
+                if wasEnhanced { app.set(enhanced, kCFBooleanTrue) }
+                return then(true)
+            }
+            let step = start.moved(towards: frame, by: 1 - pow(1 - time, 3))
+            window.element.setOrigin(step.origin)
+            window.element.setSize(step.size)
+        }
+        RunLoop.main.add(timer, forMode: .common)
     }
 
     private func place(_ frames: [CGWindowID: CGRect], _ windows: [Window], on display: Display) {

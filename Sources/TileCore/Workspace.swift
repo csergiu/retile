@@ -1,22 +1,24 @@
 import CoreGraphics
 import Foundation
 
-public struct SavedWindow: Codable, Equatable {
+public struct SavedWindow: Equatable {
+    /// Refers to this window from the tree.
+    public var id: Int
     public var bundleID: String
     public var appName: String
     public var title: String
     /// Fractions of the display's usable area, so a layout survives a resolution change.
     public var frame: CGRect
 
-    public init(bundleID: String, appName: String, title: String, frame: CGRect) {
-        self.bundleID = bundleID; self.appName = appName; self.title = title; self.frame = frame
+    public init(id: Int, bundleID: String, appName: String, title: String, frame: CGRect) {
+        self.id = id; self.bundleID = bundleID; self.appName = appName; self.title = title; self.frame = frame
     }
 }
 
-public struct SavedDisplay: Codable, Equatable {
+public struct SavedDisplay: Equatable {
     public var displayID: String
     public var windows: [SavedWindow]
-    /// Tile order, as indexes into `windows`.
+    /// Tile order, by window id.
     public var tree: Node<Int>?
 
     public init(displayID: String, windows: [SavedWindow], tree: Node<Int>?) {
@@ -24,14 +26,13 @@ public struct SavedDisplay: Codable, Equatable {
     }
 }
 
+/// Names are unique, ignoring case.
 public struct Workspace: Codable, Equatable, Identifiable {
-    public var id: UUID
     public var name: String
     public var displays: [SavedDisplay]
+    public var id: String { name.lowercased() }
 
-    public init(id: UUID = UUID(), name: String, displays: [SavedDisplay]) {
-        self.id = id; self.name = name; self.displays = displays
-    }
+    public init(name: String, displays: [SavedDisplay]) { self.name = name; self.displays = displays }
 }
 
 public struct Candidate<ID: Hashable> {

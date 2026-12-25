@@ -1,12 +1,14 @@
 import AppKit
-import Carbon.HIToolbox
 import SwiftUI
 import TileCore
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPopoverDelegate {
     private let tiler = Tiler()
     private let hotKeys = HotKeys()
-    private var store: WorkspaceStore!
+    private var folder: SharedFolder!
+    /// The layout as last written to layout.json.
+    private var lastLayout = CurrentLayout(focus: nil, displays: [])
+    private var layoutWrite: DispatchWorkItem?
     private var statusItem: NSStatusItem!
     private let model = Model()
     private let popover = NSPopover()
@@ -19,9 +21,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
-            store = try WorkspaceStore()
+            try openFolder()
         } catch {
-            alert("Couldn’t read your saved workspaces", error.localizedDescription)
+            alert("Couldn’t open Retile’s folder in ~/.config", error.localizedDescription)
             return NSApp.terminate(nil)
         }
 
@@ -69,6 +71,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
 
     func applicationWillTerminate(_ notification: Notification) {
         tiler.endFocus() // never quit with windows hidden
+        folder?.remove(.layout) // it only means something while Retile is running
     }
 
     private var hasAccess: Bool {
@@ -88,13 +91,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     }
 
     private func registerHotKeys() {
-        var shortcuts: [(key: Int, action: () -> Void)] = [
-            (kVK_ANSI_T, { [weak self] in self?.retile() }),
-            (kVK_ANSI_F, { [weak self] in self?.toggleFocus() }),
-            (kVK_ANSI_S, { [weak self] in self?.saveWorkspace() }),
+        guard allowed else { return }
+        let keys = model.config.shortcuts
+        var shortcuts: [(keys: Shortcut, action: () -> Void)] = [
+            (keys.retile, { [weak self] in self?.retile() }),
+            (keys.focus, { [weak self] in self?.toggleFocus() }),
+            (keys.saveWorkspace, { [weak self] in self?.saveWorkspace() }),
         ]
-        for (key, workspace) in zip(HotKeys.digits, store.workspaces) {
-            shortcuts.append((key, { [weak self] in self?.tiler.reload(workspace) }))
+        for (number, workspace) in zip(1...9, model.workspaces) {
+            shortcuts.append((keys.workspace(number), { [weak self] in self?.tiler.reload(workspace) }))
         }
         hotKeys.set(shortcuts)
     }
@@ -130,8 +135,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     }
 
     private func refresh() {
-        model.automatic = tiler.automatic
-        model.workspaces = store.workspaces
         model.current = allowed ? tiler.capture(name: "").displays : []
     }
 
@@ -164,7 +167,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
 
     func windowWillClose(_ notification: Notification) {
         Defaults.shared.set(true, forKey: "guideSeen")
-        model.retileDemo = nil
+        model.demo = nil
         guide?.contentView = nil
         guide = nil
     }
@@ -186,17 +189,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     // MARK: Actions
 
     func retile() {
-        if let demo = model.retileDemo, guide?.isKeyWindow == true { return demo() }
+        if let demo = model.demo?.retile, guide?.isKeyWindow == true { return demo() }
         if !tiler.retile() { NSSound.beep() } // full-screen Spaces have nothing to tile
     }
 
     func toggleFocus() {
+        if let demo = model.demo?.focus, guide?.isKeyWindow == true { return demo() }
         if !tiler.toggleFocus() { NSSound.beep() } // nothing to focus on
     }
 
     func setAutomatic(_ on: Bool) {
-        tiler.automatic = on
-        model.automatic = on
+        do {
+            try folder.write({ model.config.tileAutomatically = on; return model.config }(), to: .config)
+            tiler.config = model.config
+        } catch {
+            return dismissPanel { self.alert("Couldn’t change that setting", FileError.describe(error)) }
+        }
         if on { model.current = tiler.capture(name: "").displays }
     }
 
@@ -210,40 +218,108 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         }
         guard let name = askForName(title: "Save Workspace", button: "Save", current: "", picture: workspace.displays) else { return }
         workspace.name = name
-        if let existing = store.named(name) {
+        if let existing = model.workspaces.first(where: { $0.id == workspace.id }) {
             guard confirm("Replace “\(existing.name)”?", "Its saved layout will be replaced with the current one.", button: "Replace") else { return }
-            workspace.id = existing.id
         }
-        commit { try self.store.save(workspace) }
+        change { list in
+            if let i = list.firstIndex(where: { $0.id == workspace.id }) { list[i] = workspace } else { list.append(workspace) }
+        }
     }
 
     func replace(_ workspace: Workspace) {
-        var new = tiler.capture(name: workspace.name)
+        let new = tiler.capture(name: workspace.name)
         guard !new.displays.isEmpty else {
             return alert("There are no windows to save", "“\(workspace.name)” hasn’t changed.")
         }
-        new.id = workspace.id
-        commit { try self.store.save(new) }
+        change { list in list = list.map { $0.id == workspace.id ? new : $0 } }
     }
 
     func rename(_ workspace: Workspace) {
         guard let name = askForName(title: "Rename Workspace", button: "Rename", current: workspace.name, picture: workspace.displays) else { return }
-        if let other = store.named(name), other.id != workspace.id {
+        if let other = model.workspaces.first(where: { $0.id == name.lowercased() }), other.id != workspace.id {
             return alert("“\(other.name)” already exists", "Choose a different name.")
         }
-        var renamed = workspace
-        renamed.name = name
-        commit { try self.store.save(renamed) }
+        change { list in
+            if let i = list.firstIndex(where: { $0.id == workspace.id }) { list[i].name = name }
+        }
     }
 
     func delete(_ workspace: Workspace) {
         guard confirm("Delete “\(workspace.name)”?", "Your windows stay as they are. You can’t undo this.", button: "Delete") else { return }
-        commit { try self.store.delete(workspace) }
+        change { list in list.removeAll { $0.id == workspace.id } }
     }
 
-    private func commit(_ change: () throws -> Void) {
-        do { try change() } catch { alert("Couldn’t save your workspaces", error.localizedDescription) }
+    // MARK: Shared files
+
+    /// Reads everything, creating files that aren't there yet, and starts listening for edits.
+    private func openFolder() throws {
+        folder = try SharedFolder()
+        folder.onEdit = { [weak self] in try self?.take($0, $1) }
+        folder.onErrors = { [weak self] in self?.model.fileError = $0.map { "\($0.key.rawValue): \($0.value)" }.sorted().first }
+        if folder.read(.config) == nil {
+            // This one setting used to live in the app's preferences.
+            model.config.tileAutomatically = Defaults.shared.object(forKey: "automatic") as? Bool ?? true
+            tiler.config = model.config
+            try folder.write(model.config, to: .config)
+        }
+        if folder.read(.workspaces) == nil { try folder.write(model.workspaces, to: .workspaces) }
+        folder.start()
+        tiler.onLayoutChange = { [weak self] in self?.scheduleLayoutWrite() }
+    }
+
+    /// Applies a file someone else changed.
+    private func take(_ file: SharedFolder.File, _ data: Data) throws {
+        switch file {
+        case .config:
+            model.config = try JSONDecoder().decode(Config.self, from: data)
+            tiler.config = model.config
+            registerHotKeys()
+        case .workspaces:
+            model.workspaces = try decodeWorkspaces(data)
+            registerHotKeys()
+        case .layout:
+            scheduleLayoutWrite(after: 30) // if this edit is refused and abandoned, go back to the truth
+            tiler.apply(try JSONDecoder().decode(CurrentLayout.self, from: data).edit(from: lastLayout))
+            DispatchQueue.main.async { [weak self] in self?.scheduleLayoutWrite() } // show where windows really ended up
+        }
+    }
+
+    private func change(_ edit: (inout [Workspace]) -> Void) {
+        do {
+            try folder.write({ edit(&model.workspaces); return model.workspaces }(), to: .workspaces)
+        } catch {
+            alert("Couldn’t save your workspaces", FileError.describe(error))
+        }
         registerHotKeys()
+    }
+
+    private func scheduleLayoutWrite(after delay: TimeInterval = 0.4) {
+        layoutWrite?.cancel()
+        // Leave a refused edit in place long enough to be read and fixed.
+        let refused = model.fileError?.hasPrefix(SharedFolder.File.layout.rawValue) == true, wait = refused ? max(delay, 30) : delay
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.allowed else { return }
+            if wait > 1 { self.folder.discardError(in: .layout) }
+            try? self.folder.write({
+                // Compare later edits with what is actually in the file, rounding included.
+                let now = self.tiler.currentLayout()
+                self.lastLayout = (try? JSONDecoder().decode(CurrentLayout.self, from: readableJSON(now))) ?? now
+                return now
+            }(), to: .layout)
+        }
+        layoutWrite = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait, execute: work)
+    }
+
+    func showFiles() { NSWorkspace.shared.activateFileViewerSelecting([folder.url.appending(path: "AGENTS.md")]) }
+
+    func copyAgentPrompt() {
+        NSPasteboard.general.clearContents()
+        let path = folder.url.path.replacingOccurrences(of: NSHomeDirectory(), with: "~")
+        NSPasteboard.general.setString("""
+            Read \(path)/AGENTS.md. It explains how to change my Retile window layout, workspaces and settings \
+            by editing files. Then ask me what I’d like to change.
+            """, forType: .string)
     }
 
     // MARK: Dialogs

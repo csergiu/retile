@@ -2,7 +2,7 @@ import CoreGraphics
 
 /// A binary space partition. Each split divides its tile in half across the longer side,
 /// so orientation follows the shape of the tile and never has to be stored.
-public indirect enum Node<ID: Hashable & Codable>: Codable, Equatable {
+public indirect enum Node<ID: Hashable & Codable>: Equatable {
     case leaf(ID)
     case split(Node, Node)
 

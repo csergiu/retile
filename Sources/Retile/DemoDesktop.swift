@@ -8,6 +8,7 @@ final class DemoDesktop {
         let id: Int
         var frame: CGRect
         var tilt = 0.0
+        var hidden = false
     }
 
     enum Arrangement: String, CaseIterable { case writing = "Writing", coding = "Coding" }
@@ -18,6 +19,8 @@ final class DemoDesktop {
     private(set) var panes: [Pane] = []
     private(set) var focused: Int?
     private(set) var arrangement: Arrangement?
+    private(set) var focusing = false
+    private(set) var biggest: Int?
     private var layout = Layout<Int>()
     private var nextID = 0
 
@@ -70,6 +73,35 @@ final class DemoDesktop {
         }
     }
 
+    func toggleFocus() {
+        guard !focusing else { return settle() }
+        focusing = true
+        for i in panes.indices {
+            if panes[i].id == focused {
+                panes[i].frame = Self.area.insetBy(dx: 0, dy: 5).centredSquare(share: 1)
+            } else {
+                panes[i].hidden = true
+            }
+        }
+    }
+
+    /// Starts again with windows 1, 2 and 3, to match the numbers in a tree.
+    func number() {
+        layout = Layout(); panes = []; focused = nil; nextID = 0
+        reset(count: 3)
+    }
+
+    /// The edit an agent would make to layout.json.
+    func enlarge(_ id: Int) {
+        let others = [1, 2, 3].filter { $0 != id }
+        layout = Layout(root: .split(.leaf(id), .split(.leaf(others[0]), .leaf(others[1]))))
+        biggest = id
+        focused = id
+        settle()
+    }
+
+    var treeText: String { (layout.root.flatMap { try? readableJSON($0) }.map { String(decoding: $0, as: UTF8.self) } ?? "").trimmingCharacters(in: .newlines) }
+
     func drag(_ id: Int, to origin: CGPoint) {
         guard let i = panes.firstIndex(where: { $0.id == id }) else { return }
         let bounds = CGRect(origin: .zero, size: Guide.stage), size = panes[i].frame.size
@@ -94,10 +126,12 @@ final class DemoDesktop {
     }
 
     private func settle() {
+        focusing = false
         let frames = layout.frames(in: Self.area, gap: 10)
         for i in panes.indices {
             panes[i].frame = frames[panes[i].id] ?? panes[i].frame
             panes[i].tilt = 0
+            panes[i].hidden = false
         }
     }
 }
@@ -105,14 +139,17 @@ final class DemoDesktop {
 struct DemoDesktopView: View {
     let desktop: DemoDesktop
     let canDrag: Bool
+    let numbered: Bool
     @State private var dragStart: (id: Int, origin: CGPoint)?
 
     var body: some View {
         ZStack(alignment: .topLeading) {
             Color.clear
             ForEach(desktop.panes) { pane in
-                PaneView(focused: desktop.focused == pane.id, lines: pane.id)
+                PaneView(focused: desktop.focused == pane.id, lines: pane.id, number: numbered ? pane.id : nil)
                     .frame(width: max(pane.frame.width, 1), height: max(pane.frame.height, 1))
+                    .scaleEffect(pane.hidden ? 0.85 : 1)
+                    .opacity(pane.hidden ? 0 : 1)
                     .rotationEffect(.degrees(pane.tilt))
                     .offset(x: pane.frame.minX, y: pane.frame.minY)
                     .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .named("stage")).onChanged { value in
@@ -136,6 +173,7 @@ struct DemoDesktopView: View {
 private struct PaneView: View {
     let focused: Bool
     let lines: Int
+    let number: Int?
 
     var body: some View {
         RoundedRectangle(cornerRadius: 13, style: .continuous)
@@ -152,6 +190,9 @@ private struct PaneView: View {
                     }
                 }
                 .padding(12)
+            }
+            .overlay {
+                if let number { Text("\(number)").font(.system(size: 44, weight: .bold)).foregroundStyle(Style.ink.opacity(0.75)) }
             }
             .clipShape(.rect(cornerRadius: 13, style: .continuous))
             .shadow(color: .black.opacity(focused ? 0.32 : 0.18), radius: focused ? 12 : 5, y: focused ? 6 : 2)

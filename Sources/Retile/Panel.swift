@@ -5,13 +5,16 @@ import TileCore
 @Observable
 final class Model {
     var allowed = false
-    var automatic = true
+    var config = Config()
+    /// A mistake in one of the shared files, for the panel to point out.
+    var fileError: String?
     var focusing = false
     var workspaces: [Workspace] = []
     /// The windows on screen when the panel opened.
     var current: [SavedDisplay] = []
-    /// Set while the guide shows its Retile page, so the shortcut works on the demo.
-    @ObservationIgnored var retileDemo: (() -> Void)?
+    /// What the shortcuts do while the guide is showing them, so they work on the demo.
+    struct Demo { var retile: (() -> Void)?, focus: (() -> Void)? }
+    @ObservationIgnored var demo: Demo?
 }
 
 /// The menu bar panel.
@@ -22,11 +25,14 @@ struct Panel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
+            if let error = model.fileError { mistake(error) }
             if model.allowed { space } else { access }
             workspaces
             Divider()
             HStack {
                 Button("Guide") { app.dismissPanel { app.showGuide() } }
+                Spacer()
+                Button("Show Files") { app.dismissPanel(refocus: false) { app.showFiles() } }
                 Spacer()
                 Button("Quit Retile") { NSApp.terminate(nil) }
             }
@@ -36,6 +42,17 @@ struct Panel: View {
         }
         .padding(16)
         .frame(width: width)
+    }
+
+    private func mistake(_ error: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text("A file has a mistake").fontWeight(.semibold)
+            Text(error).font(.callout).lineLimit(5).textSelection(.enabled)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10)
+        .background(Style.marigold.opacity(0.22), in: .rect(cornerRadius: 9, style: .continuous))
     }
 
     private var access: some View {
@@ -57,7 +74,7 @@ struct Panel: View {
                 HStack {
                     Text("Retile Active Space")
                     Spacer()
-                    Keys(key: "T", onWall: true)
+                    Keys(shortcut: model.config.shortcuts.retile, onWall: true)
                 }
             }
             .buttonStyle(MainButton())
@@ -66,14 +83,14 @@ struct Panel: View {
                 HStack {
                     Text("Focus on current window")
                     Spacer()
-                    Text("⌃⌥⌘F").foregroundStyle(.secondary)
+                    Text(model.config.shortcuts.focus.symbols.joined()).foregroundStyle(.secondary)
                 }
             }
             .toggleStyle(.switch)
             .accessibilityLabel("Focus on current window")
             .controlSize(.small)
             .tint(Style.cobaltLight)
-            Toggle(isOn: Binding(get: { model.automatic }, set: { app.setAutomatic($0) })) {
+            Toggle(isOn: Binding(get: { model.config.tileAutomatically }, set: { app.setAutomatic($0) })) {
                 Text("Tile automatically").frame(maxWidth: .infinity, alignment: .leading)
             }
             .toggleStyle(.switch)
@@ -101,7 +118,7 @@ struct Panel: View {
                     Image(systemName: "plus")
                     Text("Save Workspace…")
                     Spacer()
-                    Keys(key: "S")
+                    Keys(shortcut: model.config.shortcuts.saveWorkspace)
                 }
             }
             .buttonStyle(QuietButton())
@@ -114,7 +131,7 @@ struct Panel: View {
     private var rows: some View {
         VStack(spacing: 2) {
             ForEach(Array(model.workspaces.enumerated()), id: \.element.id) { i, workspace in
-                WorkspaceRow(workspace: workspace, number: i < 9 ? i + 1 : nil, allowed: model.allowed, app: app)
+                WorkspaceRow(workspace: workspace, shortcut: i < 9 ? model.config.shortcuts.workspace(i + 1) : nil, allowed: model.allowed, app: app)
             }
         }
         .padding(.horizontal, -8)
@@ -123,7 +140,7 @@ struct Panel: View {
 
 private struct WorkspaceRow: View {
     let workspace: Workspace
-    let number: Int?
+    let shortcut: Shortcut?
     let allowed: Bool
     unowned let app: AppDelegate
 
@@ -143,7 +160,7 @@ private struct WorkspaceRow: View {
                         Text(detail).font(.caption).lineLimit(1).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 4)
-                    if let number { Text("⌃⌥⌘\(number)").foregroundStyle(.secondary).fixedSize() }
+                    if let shortcut { Text(shortcut.symbols.joined()).foregroundStyle(.secondary).fixedSize() }
                 }
             }
             .buttonStyle(QuietButton())

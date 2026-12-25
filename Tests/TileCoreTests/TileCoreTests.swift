@@ -98,21 +98,80 @@ final class TileCoreTests: XCTestCase {
     }
 
     func testMatchPrefersTitleThenApp() {
-        func s(_ b: String, _ t: String) -> SavedWindow { .init(bundleID: b, appName: b, title: t, frame: .zero) }
+        func s(_ b: String, _ t: String) -> SavedWindow { .init(id: 1, bundleID: b, appName: b, title: t, frame: .zero) }
         let m = matchWindows([0: s("web", "Gone"), 1: s("web", "Docs"), 2: s("mail", "Inbox")],
                              to: [.init(id: 10, bundleID: "web", title: "Docs"), .init(id: 11, bundleID: "web", title: "News"),
                                   .init(id: 12, bundleID: "term", title: "Inbox")])
         XCTAssertEqual(m, [0: 11, 1: 10])
     }
 
-    func testWorkspaceRoundTripsThroughJSON() throws {
+    // MARK: Files
+
+    func window(_ id: Int, _ x: Double = 0) -> SavedWindow {
+        .init(id: id, bundleID: "app\(id)", appName: "App", title: "A \"b\" / c", frame: CGRect(x: x, y: 0, width: 0.25, height: 1))
+    }
+
+    func message(_ json: String, _ decode: (Data) throws -> Any) -> String {
+        do { _ = try decode(Data(json.utf8)); return "accepted" } catch { return FileError.describe(error) }
+    }
+
+    func testWorkspaceRoundTripsAndReadsWell() throws {
         let frame = CGRect(x: 137, y: 211, width: 701, height: 333)
-        let w = Workspace(name: "Work", displays: [.init(displayID: "A", windows: [
-            .init(bundleID: "web", appName: "Web", title: "Docs", frame: frame.relative(to: screen))],
-            tree: .split(.leaf(0), .split(.leaf(1), .leaf(2))))])
-        let back = try JSONDecoder().decode(Workspace.self, from: JSONEncoder().encode(w))
-        XCTAssertEqual(back, w)
-        XCTAssertEqual(back.displays[0].windows[0].frame.absolute(in: screen), frame)
-        XCTAssertEqual(back.displays[0].tree?.compactMap { $0 == 1 ? nil : $0 + 10 }, .split(.leaf(10), .leaf(12)))
+        var one = window(7); one.frame = frame.relative(to: screen)
+        let w = Workspace(name: "Work", displays: [.init(displayID: "A", windows: [one, window(2), window(3)], tree: .split(.leaf(7), .split(.leaf(2), .leaf(3))))])
+        let data = try readableJSON([w]), text = String(decoding: data, as: UTF8.self)
+        let back = try decodeWorkspaces(data)
+        XCTAssertEqual(back[0].displays[0].tree, w.displays[0].tree)
+        XCTAssertEqual(back[0].displays[0].windows[1], w.displays[0].windows[1])
+        XCTAssertEqual(back[0].displays[0].windows[0].frame.absolute(in: screen), frame)
+        XCTAssertTrue(text.contains("\"tree\": [7, [2, 3]]"), text)
+        XCTAssertTrue(text.contains("{ \"x\": 0, \"y\": 0, \"width\": 0.25, \"height\": 1 }"), text)
+    }
+
+    func testMinimalWorkspaceIsEnough() throws {
+        let w = try decodeWorkspaces(Data(#"[{"name":"Mail","displays":[{"windows":[{"bundleID":"com.apple.mail","frame":{"x":0,"y":0,"width":1,"height":1}}]}]}]"#.utf8))
+        XCTAssertEqual(w[0].displays[0].windows[0].id, 1)
+        XCTAssertNil(w[0].displays[0].tree)
+    }
+
+    func testWorkspaceMistakesAreExplained() {
+        let win = #"{"id":1,"bundleID":"a","frame":{"x":0,"y":0,"width":1,"height":1}}"#
+        func one(_ tree: String, _ windows: String) -> String { message(#"[{"name":"W","displays":[{"tree":\#(tree),"windows":[\#(windows)]}]}]"#, decodeWorkspaces) }
+        XCTAssertEqual(one("1", win), "accepted")
+        XCTAssertEqual(one("[1]", win), "Each split in a tree needs exactly two parts, like [1, [2, 3]]. This one has 1.")
+        XCTAssertEqual(one("[1,9]", win), "The tree uses window 9, which isn't in \"windows\".")
+        XCTAssertEqual(one("[1,1]", win), "Window 1 is in the tree twice.")
+        XCTAssertEqual(one("1", win + "," + win), "Two windows share the id 1. Each needs its own.")
+        XCTAssertTrue(one("1", win.replacingOccurrences(of: #""width":1"#, with: #""width":800"#)).contains("fractions"))
+        XCTAssertEqual(one("1", #"{"id":1,"bundleID":"a"}"#), "\"frame\" is missing at [0].displays[0].windows[0].")
+        XCTAssertTrue(message(#"[{"name":"a","displays":[]},{"name":"A","displays":[]}]"#, decodeWorkspaces).contains("Names must be different"))
+        XCTAssertTrue(message("[\n{\"name\" 1}]", decodeWorkspaces).contains("line 2"), message("[\n{\"name\" 1}]", decodeWorkspaces))
+    }
+
+    func testConfigDefaultsAndMistakes() throws {
+        func config(_ s: String) throws -> Config { try JSONDecoder().decode(Config.self, from: Data(s.utf8)) }
+        XCTAssertEqual(try config("{}"), Config())
+        XCTAssertEqual(try config(String(decoding: readableJSON(Config()), as: UTF8.self)), Config())
+        let c = try config(#"{"gap":0,"shortcuts":{"retile":"Option + Space"}}"#)
+        XCTAssertEqual(c.gap, 0); XCTAssertEqual(c.shortcuts.retile.symbols, ["⌥", "Space"]); XCTAssertEqual(c.shortcuts.focus, Shortcuts().focus)
+        XCTAssertEqual(Shortcuts().workspace(3).symbols.joined(), "⌃⌥⌘3")
+        func m(_ s: String) -> String { message(s) { try JSONDecoder().decode(Config.self, from: $0) } }
+        XCTAssertTrue(m(#"{"gaps":4}"#).hasPrefix("\"gaps\" isn't a setting here"))
+        XCTAssertTrue(m(#"{"gap":"4"}"#).contains("Expected a number at gap"), m(#"{"gap":"4"}"#))
+        XCTAssertTrue(m(#"{"focusHeight":80}"#).contains("0.2 to 1"))
+        XCTAssertTrue(m(#"{"shortcuts":{"focus":"t"}}"#).contains("isn't a shortcut"))
+        XCTAssertTrue(m(#"{"shortcuts":{"focus":"cmd+ctrl+option+t"}}"#).contains("two shortcuts"))
+    }
+
+    func testLayoutEditsAreFoundByComparison() throws {
+        let old = CurrentLayout(focus: nil, displays: [.init(displayID: "A", windows: [window(1), window(2, 0.5)], tree: .split(.leaf(1), .leaf(2)))])
+        XCTAssertTrue(try old.edit(from: old).isEmpty)
+        var new = old
+        new.focus = 2; new.displays[0].tree = .split(.leaf(2), .leaf(1)); new.displays[0].windows[1].frame.origin.x = 0.6
+        let edit = try new.edit(from: old)
+        XCTAssertEqual(edit.focus, .some(2)); XCTAssertEqual(edit.trees["A"]?.ids, [2, 1]); XCTAssertEqual(Array(edit.moves.keys), [2])
+        XCTAssertEqual(try old.edit(from: new).focus, .some(nil))
+        new.displays[0].windows.append(window(9))
+        XCTAssertThrowsError(try new.edit(from: old))
     }
 }

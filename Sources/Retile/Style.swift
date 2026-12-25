@@ -48,21 +48,22 @@ enum Style {
 
 /// A shortcut drawn as keys.
 struct Keys: View {
-    let key: String
+    let shortcut: Shortcut
     var onWall = false
 
     var body: some View {
         HStack(spacing: 2) {
-            ForEach(["⌃", "⌥", "⌘", key], id: \.self) { symbol in
+            ForEach(shortcut.symbols, id: \.self) { symbol in
                 Text(symbol)
                     .font(.system(size: 11, weight: .medium))
-                    .frame(width: 18, height: 18)
+                    .padding(.horizontal, 3)
+                    .frame(minWidth: 18, minHeight: 18)
                     .background(onWall ? Style.ink.opacity(0.12) : Color.primary.opacity(0.07), in: .rect(cornerRadius: 4.5))
             }
         }
         .foregroundStyle(onWall ? AnyShapeStyle(Style.ink) : AnyShapeStyle(.secondary))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Control Option Command \(key)")
+        .accessibilityLabel(shortcut.text.replacingOccurrences(of: "+", with: " "))
     }
 }
 

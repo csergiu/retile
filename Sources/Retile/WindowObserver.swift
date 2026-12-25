@@ -6,9 +6,11 @@ final class WindowObserver {
     private var observers: [pid_t: AXObserver] = [:]
     private var watched: Set<CGWindowID> = []
     private let onChange: () -> Void
+    private let onMove: () -> Void
 
-    init(onChange: @escaping () -> Void) {
+    init(onChange: @escaping () -> Void, onMove: @escaping () -> Void) {
         self.onChange = onChange
+        self.onMove = onMove
         let center = NSWorkspace.shared.notificationCenter
         center.addObserver(forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main) { [weak self] note in
             if let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication { self?.attach(app) }
@@ -32,14 +34,17 @@ final class WindowObserver {
         guard WindowSystem.manages(app) || attempt == 0 && !app.isFinishedLaunching, observers[pid] == nil else { return }
 
         var observer: AXObserver?
-        let callback: AXObserverCallback = { _, _, _, context in
-            Unmanaged<WindowObserver>.fromOpaque(context!).takeUnretainedValue().onChange()
+        let callback: AXObserverCallback = { _, _, name, context in
+            let observer = Unmanaged<WindowObserver>.fromOpaque(context!).takeUnretainedValue()
+            let moved = [kAXWindowMovedNotification, kAXWindowResizedNotification].contains(name as String)
+            moved ? observer.onMove() : observer.onChange()
         }
         if WindowSystem.manages(app), AXObserverCreate(pid, callback, &observer) == .success, let observer {
             let element = AXUIElement.app(pid), context = Unmanaged.passUnretained(self).toOpaque()
             let first = AXObserverAddNotification(observer, element, kAXWindowCreatedNotification as CFString, context)
             if first == .success {
-                for name in [kAXFocusedWindowChangedNotification, kAXWindowMiniaturizedNotification, kAXWindowDeminiaturizedNotification] {
+                for name in [kAXFocusedWindowChangedNotification, kAXWindowMiniaturizedNotification, kAXWindowDeminiaturizedNotification,
+                             kAXWindowMovedNotification, kAXWindowResizedNotification] {
                     AXObserverAddNotification(observer, element, name as CFString, context)
                 }
                 CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)

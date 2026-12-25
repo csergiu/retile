@@ -3,7 +3,7 @@ import TileCore
 
 /// The first-run guide: a small desktop that behaves like the real one.
 struct Guide: View {
-    enum Page: Int, CaseIterable { case welcome, access, tiling, moving, workspaces }
+    enum Page: Int, CaseIterable { case welcome, access, tiling, moving, focus, workspaces, agents }
 
     static let size = CGSize(width: 640, height: 580)
     static let stage = CGSize(width: 640, height: 350)
@@ -12,6 +12,7 @@ struct Guide: View {
     unowned let app: AppDelegate
     @State private var page = Page.welcome
     @State private var desktop = DemoDesktop()
+    @State private var copied = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -24,6 +25,16 @@ struct Guide: View {
                     .foregroundStyle(.secondary)
                     .lineSpacing(3)
                     .fixedSize(horizontal: false, vertical: true)
+                if page == .agents {
+                    Button(copied ? "Copied" : "Copy a Prompt for Your Agent") {
+                        app.copyAgentPrompt()
+                        copied = true
+                    }
+                    .buttonStyle(QuietButton())
+                    .foregroundStyle(Style.cobaltLight)
+                    .fontWeight(.semibold)
+                    .padding(.leading, -8)
+                }
                 Spacer(minLength: 0)
                 footer
             }
@@ -33,7 +44,7 @@ struct Guide: View {
         .frame(width: Self.size.width, height: Self.size.height)
         .background(Color(nsColor: .windowBackgroundColor))
         .task(id: page) { await enter() }
-        .onDisappear { model.retileDemo = nil }
+        .onDisappear { model.demo = nil }
     }
 
     private var title: String {
@@ -42,7 +53,9 @@ struct Guide: View {
         case .access: model.allowed ? "Retile can move your windows" : "Let Retile move your windows"
         case .tiling: "New windows make room"
         case .moving: "Move anything, any time"
+        case .focus: "One window, nothing else"
         case .workspaces: "Keep the layouts you like"
+        case .agents: "Hand it to your agent"
         }
     }
 
@@ -54,16 +67,20 @@ struct Guide: View {
                 : "macOS asks for Accessibility access before an app can resize windows. Retile uses it to see which windows are open and to move them, and nothing else."
         case .tiling: "Each new window takes half of the one you’re using, shown here in yellow. Close it and the space goes back."
         case .moving: "Windows stay where you drop them. Drag one, then retile to put everything back in place. Drop it on another window first and they swap."
-        case .workspaces: "Press ⌃⌥⌘S to save your windows as a workspace, and ⌃⌥⌘1 to ⌃⌥⌘9 to bring one back. Apps that aren’t running will open."
+        case .focus: "Focus centers the window you’re using and hides the rest. Turn it off and everything goes back exactly where it was."
+        case .workspaces: "Press \(keys(\.saveWorkspace)) to save your windows as a workspace, and \(keys(\.reloadWorkspace)) to bring the first one back. Apps that aren’t running will open."
+        case .agents: "Your windows, workspaces and settings are plain files in ~/.config/retile. Any agent that can edit files can change them, and Retile applies each change as it’s saved."
         }
     }
+
+    private func keys(_ shortcut: KeyPath<Shortcuts, Shortcut>) -> String { model.config.shortcuts[keyPath: shortcut].symbols.joined() }
 
     // MARK: Stage
 
     private var stage: some View {
         ZStack(alignment: .bottom) {
             Style.wall
-            DemoDesktopView(desktop: desktop, canDrag: page == .moving)
+            DemoDesktopView(desktop: desktop, canDrag: page == .moving, numbered: page == .agents)
                 .offset(y: page == .welcome || page == .access ? 21 : 0) // centred when there are no controls
                 .opacity(page == .access ? 0.22 : 1)
                 .allowsHitTesting(page == .moving)
@@ -84,9 +101,24 @@ struct Guide: View {
         case .moving:
             StageBar {
                 Button { move { desktop.retile() } } label: {
-                    HStack(spacing: 10) { Text("Retile"); Keys(key: "T", onWall: true) }
+                    HStack(spacing: 10) { Text("Retile"); Keys(shortcut: model.config.shortcuts.retile, onWall: true) }
                 }
                 .accessibilityLabel("Retile the demo")
+            }
+        case .focus:
+            StageBar {
+                Button { move { desktop.toggleFocus() } } label: {
+                    HStack(spacing: 10) { Text("Focus"); Keys(shortcut: model.config.shortcuts.focus, onWall: true) }
+                }
+                .buttonStyle(StageButton(selected: desktop.focusing))
+                .accessibilityLabel("Focus the demo")
+            }
+        case .agents:
+            StageBar {
+                Text(desktop.treeText).font(.system(size: 13, weight: .medium, design: .monospaced))
+                    .foregroundStyle(Style.ink).padding(.horizontal, 12)
+                Button("“Make 1 the big one”") { move { desktop.enlarge(1) } }.buttonStyle(StageButton(selected: desktop.biggest == 1))
+                Button("“Make 3 the big one”") { move { desktop.enlarge(3) } }.buttonStyle(StageButton(selected: desktop.biggest == 3))
             }
         case .workspaces:
             StageBar {
@@ -118,7 +150,7 @@ struct Guide: View {
             if page == .access && !model.allowed {
                 Button("Not Now") { turn(1) }.buttonStyle(QuietButton())
                 Button("Open Settings") { app.askForAccess() }.buttonStyle(MainButton()).keyboardShortcut(.defaultAction)
-            } else if page == .workspaces {
+            } else if page == .agents {
                 Button("Start Tiling") { app.finishGuide() }.buttonStyle(MainButton()).keyboardShortcut(.defaultAction)
             } else {
                 Button("Continue") { turn(1) }.buttonStyle(MainButton()).keyboardShortcut(.defaultAction)
@@ -138,7 +170,12 @@ struct Guide: View {
 
     /// Sets the desktop up for the page.
     private func enter() async {
-        model.retileDemo = page == .moving ? { move { desktop.retile() } } : nil
+        model.demo = switch page {
+        case .moving: .init(retile: { move { desktop.retile() } })
+        case .focus: .init(focus: { move { desktop.toggleFocus() } })
+        default: nil
+        }
+        copied = false
         switch page {
         case .welcome:
             // Builds the app icon: tiles arrive one by one, then the last one comes loose.
@@ -156,7 +193,9 @@ struct Guide: View {
         case .access: move { desktop.retile() }
         case .tiling: move { desktop.reset(count: 1) }
         case .moving: move { desktop.reset(count: 3); desktop.loosen() }
+        case .focus: move { desktop.reset(count: 3) }
         case .workspaces: move { desktop.show(.writing) }
+        case .agents: move { desktop.number(); desktop.enlarge(1) }
         }
     }
 }

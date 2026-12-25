@@ -4,8 +4,6 @@ import TileCore
 /// Keeps one layout per Space and moves windows only when that layout changes.
 /// Windows are never held in place: once resized, they are free until their own tile changes or you retile.
 final class Tiler {
-    static let gap: CGFloat = 8
-
     private struct SpaceState {
         var layout = Layout<CGWindowID>()
         /// False until the whole Space has been laid out once, and after changes that were not applied.
@@ -21,11 +19,11 @@ final class Tiler {
         let deadline = Date().addingTimeInterval(20)
     }
 
-    var automatic: Bool {
-        get { Defaults.shared.object(forKey: "automatic") as? Bool ?? true }
-        set {
-            Defaults.shared.set(newValue, forKey: "automatic")
-            if newValue && !isFocusing { retile() }
+    var config = Config() {
+        didSet {
+            // Only tile now if you asked for tiling: with it off, windows stay put until you retile.
+            guard observer != nil, config.tileAutomatically, !isFocusing else { return }
+            if !oldValue.tileAutomatically || config.gap != oldValue.gap { retile() }
         }
     }
 
@@ -49,6 +47,9 @@ final class Tiler {
     var isFocusing: Bool { focusing != nil }
     var onFocusChange: () -> Void = {}
 
+    /// Called often, whenever windows open, close, move or change tiles.
+    var onLayoutChange: () -> Void = {}
+
     /// Told which apps could not be placed when a reload finishes incomplete.
     var onIncompleteReload: (_ workspace: String, _ apps: [String]) -> Void = { _, _ in }
 
@@ -64,7 +65,7 @@ final class Tiler {
     private var pendingSync: DispatchWorkItem?
 
     func start() {
-        observer = WindowObserver { [weak self] in self?.scheduleSync() }
+        observer = WindowObserver(onChange: { [weak self] in self?.scheduleSync() }, onMove: { [weak self] in self?.onLayoutChange() })
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
             for key in self.spaces.keys { self.spaces[key]!.tiled = false }
@@ -86,25 +87,59 @@ final class Tiler {
         state.layout.adopt(centres: Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0.frame.centre) }), in: display.usable)
         state.tiled = true
         spaces[display.key] = state
-        place(state.layout.frames(in: display.usable, gap: Self.gap), windows, on: display)
+        place(state.layout.frames(in: display.usable, gap: config.gap), windows, on: display)
         return true
     }
 
     func capture(name: String) -> Workspace {
         let (snapshot, displays) = sync(moving: false)
-        let saved = displays.compactMap { display -> SavedDisplay? in
+        return Workspace(name: name, displays: describe(snapshot, displays))
+    }
+
+    /// What is on screen, without touching any layout.
+    func currentLayout() -> CurrentLayout {
+        CurrentLayout(focus: focusing.map { Int($0.window.id) }, displays: describe(WindowSystem.snapshot(), Display.all()))
+    }
+
+    private func describe(_ snapshot: WindowSystem.Snapshot, _ displays: [Display]) -> [SavedDisplay] {
+        displays.compactMap { display -> SavedDisplay? in
             guard let layout = spaces[display.key]?.layout else { return nil }
             let windows = snapshot.windows.filter { layout.ids.contains($0.id) }
             guard !windows.isEmpty else { return nil }
-            let index = Dictionary(uniqueKeysWithValues: windows.enumerated().map { ($1.id, $0) })
+            let visible = Set(windows.map(\.id))
             return SavedDisplay(
                 displayID: display.id,
                 windows: windows.map {
-                    SavedWindow(bundleID: $0.bundleID, appName: $0.appName, title: $0.title, frame: $0.frame.relative(to: display.usable))
+                    SavedWindow(id: Int($0.id), bundleID: $0.bundleID, appName: $0.appName, title: $0.title, frame: $0.frame.relative(to: display.usable))
                 },
-                tree: layout.root?.compactMap { index[$0] })
+                tree: layout.root?.compactMap { visible.contains($0) ? Int($0) : nil })
         }
-        return Workspace(name: name, displays: saved)
+    }
+
+    /// Carries out changes made in layout.json.
+    func apply(_ edit: CurrentLayout.Edit) {
+        if leavingFocus(then: { [weak self] in self?.apply(edit) }) { return }
+        reload = nil
+        let (snapshot, displays) = sync(moving: false)
+
+        for display in displays {
+            guard let tree = edit.trees[display.id], var state = spaces[display.key] else { continue }
+            let open = Set(snapshot.windows.map(\.id)), old = state.layout.ids
+            state.layout = Layout(root: tree.compactMap { CGWindowID(exactly: $0).flatMap { open.contains($0) ? $0 : nil } })
+            // A window can only be in one tree, and one left out keeps a place at the end.
+            for other in displays where other.key != display.key { state.layout.ids.forEach { spaces[other.key]?.layout.remove($0) } }
+            for id in old where edit.moves[Int(id)].map({ $0.displayID == display.id }) ?? true { state.layout.insert(id, in: display.usable) }
+            state.tiled = true
+            spaces[display.key] = state
+            place(state.layout.frames(in: display.usable, gap: config.gap), snapshot.windows, on: display)
+        }
+        for display in displays {
+            let moves = edit.moves.filter { $0.value.displayID == display.id }
+            let frames = moves.map { (CGWindowID($0.key), $0.value.frame.absolute(in: display.usable)) }
+            place(Dictionary(uniqueKeysWithValues: frames), snapshot.windows, on: display)
+        }
+        if let focus = edit.focus ?? nil { toggleFocus(on: CGWindowID(focus)) }
+        onLayoutChange()
     }
 
     func reload(_ workspace: Workspace) {
@@ -159,13 +194,13 @@ final class Tiler {
     /// Centres the current window in a square and hides the rest, or puts everything back.
     /// Returns false when there is no window to focus on.
     @discardableResult
-    func toggleFocus() -> Bool {
+    func toggleFocus(on id: CGWindowID? = nil) -> Bool {
         if focusing != nil { endFocus(); return true }
-        if returning != nil { returning!.then = { [weak self] in self?.toggleFocus() }; return true }
+        if returning != nil { returning!.then = { [weak self] in self?.toggleFocus(on: id) }; return true }
 
         let (snapshot, displays) = sync(moving: false)
         // From the panel, Retile itself is in front, so use the last window that had focus.
-        let current = WindowSystem.focusedWindow()?.windowID ?? focus.first
+        let current = id ?? WindowSystem.focusedWindow()?.windowID ?? focus.first
         guard let window = snapshot.windows.first(where: { $0.id == current }),
               let display = displays.owning(window.frame) else { return false }
         reload = nil
@@ -177,12 +212,14 @@ final class Tiler {
         let siblings = snapshot.windows.filter { $0.pid == window.pid && $0.id != window.id }
         focusing = Focus(window: window, frame: window.frame, hiddenApps: Array(apps), minimized: siblings)
 
-        place([window.id: display.usable.centredSquare(share: 0.8)], [window], on: display)
+        place([window.id: display.usable.centredSquare(share: config.focusHeight)], [window], on: display)
         // A window that can't be that size still belongs in the middle.
         if let actual = window.element.frame { window.element.setOrigin(actual.centred(in: display.usable).origin) }
         siblings.forEach { $0.element.set(kAXMinimizedAttribute, kCFBooleanTrue) }
+        if id != nil { NSRunningApplication(processIdentifier: window.pid)?.activate() }
         apps.forEach { WindowSystem.setHidden(true, $0) }
         onFocusChange()
+        onLayoutChange()
         return true
     }
 
@@ -257,7 +294,7 @@ final class Tiler {
     private func sync(moving: Bool = true) -> (WindowSystem.Snapshot, [Display]) {
         let snapshot = WindowSystem.snapshot(), displays = Display.all()
         observer?.watchForClose(snapshot.windows)
-        defer { noteFocus() }
+        defer { noteFocus(); onLayoutChange() }
         // Hidden windows are not closed ones: leave every layout alone until they are back.
         if focusing != nil { checkFocus(); return (snapshot, displays) }
         if returning != nil { return (snapshot, displays) }
@@ -292,10 +329,10 @@ final class Tiler {
             let opened = change.added.filter { !before.contains($0) }
             let closed = change.removed.filter { !now.contains($0) }
             guard !isNew, !change.isEmpty else { continue }
-            guard moving, automatic else { state.tiled = false; continue }
+            guard moving, config.tileAutomatically else { state.tiled = false; continue }
             guard !opened.isEmpty || !closed.isEmpty else { continue }
 
-            let frames = state.layout.frames(in: display.usable, gap: Self.gap)
+            let frames = state.layout.frames(in: display.usable, gap: config.gap)
             if state.tiled {
                 let new = state.layout.tiles(in: display.usable)
                 place(frames.filter { old[$0.key] != new[$0.key] }, windows, on: display)
@@ -347,7 +384,7 @@ final class Tiler {
             var layout = Layout<CGWindowID>()
             for (d, saved) in current.workspace.displays.enumerated() where current.targets[d] == display.key {
                 let placed = current.placed[d] ?? [:]
-                if let tree = saved.tree?.compactMap({ placed[$0] }) {
+                if let tree = saved.tree?.compactMap({ id in saved.windows.firstIndex { $0.id == id }.flatMap { placed[$0] } }) {
                     if layout.root == nil { layout = Layout(root: tree) } else { tree.ids.forEach { layout.insert($0, in: display.usable) } }
                 }
             }

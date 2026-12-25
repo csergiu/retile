@@ -1,0 +1,110 @@
+import CoreGraphics
+import Foundation
+
+/// config.json. Anything left out keeps its default.
+public struct Config: Codable, Equatable {
+    public var tileAutomatically = true
+    /// Points between windows and around the edge.
+    public var gap: CGFloat = 8
+    /// Size of the Focus square, as a share of the display's height.
+    public var focusHeight: CGFloat = 0.8
+    public var shortcuts = Shortcuts()
+
+    public init() {}
+
+    enum CodingKeys: String, CodingKey, CaseIterable { case tileAutomatically, gap, focusHeight, shortcuts }
+
+    public init(from decoder: Decoder) throws {
+        try decoder.allowOnly(CodingKeys.self)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        tileAutomatically = try c.decodeIfPresent(Bool.self, forKey: .tileAutomatically) ?? tileAutomatically
+        gap = try c.decodeIfPresent(CGFloat.self, forKey: .gap) ?? gap
+        focusHeight = try c.decodeIfPresent(CGFloat.self, forKey: .focusHeight) ?? focusHeight
+        shortcuts = try c.decodeIfPresent(Shortcuts.self, forKey: .shortcuts) ?? shortcuts
+        guard (0...100).contains(gap) else { throw FileError("\"gap\" should be from 0 to 100 points.") }
+        guard (0.2...1).contains(focusHeight) else { throw FileError("\"focusHeight\" should be from 0.2 to 1, where 0.8 is 80% of the display.") }
+    }
+}
+
+public struct Shortcuts: Codable, Equatable {
+    public var retile = Shortcut("ctrl+alt+cmd+t")!
+    public var focus = Shortcut("ctrl+alt+cmd+f")!
+    public var saveWorkspace = Shortcut("ctrl+alt+cmd+s")!
+    /// The first nine workspaces use this with their own number in place of 1.
+    public var reloadWorkspace = Shortcut("ctrl+alt+cmd+1")!
+
+    public init() {}
+
+    enum CodingKeys: String, CodingKey, CaseIterable { case retile, focus, saveWorkspace, reloadWorkspace }
+
+    public init(from decoder: Decoder) throws {
+        try decoder.allowOnly(CodingKeys.self)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        retile = try c.decodeIfPresent(Shortcut.self, forKey: .retile) ?? retile
+        focus = try c.decodeIfPresent(Shortcut.self, forKey: .focus) ?? focus
+        saveWorkspace = try c.decodeIfPresent(Shortcut.self, forKey: .saveWorkspace) ?? saveWorkspace
+        reloadWorkspace = try c.decodeIfPresent(Shortcut.self, forKey: .reloadWorkspace) ?? reloadWorkspace
+        guard reloadWorkspace.key == "1" else {
+            throw FileError("\"reloadWorkspace\" should end in 1, like ctrl+alt+cmd+1. Workspaces 2 to 9 follow from it.")
+        }
+        if let twice = ([retile, focus, saveWorkspace] + (1...9).map(workspace)).repeated {
+            throw FileError("\(twice.text) is used for two shortcuts.")
+        }
+    }
+
+    public func workspace(_ number: Int) -> Shortcut { Shortcut(modifiers: reloadWorkspace.modifiers, key: "\(number)") }
+}
+
+public struct Shortcut: Codable, Hashable {
+    public enum Modifier: String, CaseIterable { case ctrl, alt, shift, cmd }
+
+    public let modifiers: Set<Modifier>
+    public let key: String
+
+    init(modifiers: Set<Modifier>, key: String) { self.modifiers = modifiers; self.key = key }
+
+    /// Reads "ctrl+alt+cmd+t". Nil if a part isn't known, or without ctrl, alt or cmd to hold.
+    public init?(_ text: String) {
+        let names: [String: Modifier] = ["ctrl": .ctrl, "control": .ctrl, "alt": .alt, "option": .alt, "opt": .alt,
+                                         "shift": .shift, "cmd": .cmd, "command": .cmd]
+        var parts = text.lowercased().split(separator: "+", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
+        guard let key = parts.popLast(), Self.keys[key] != nil else { return nil }
+        let held = parts.compactMap { names[$0] }
+        guard held.count == parts.count, held.contains(where: { $0 != .shift }) else { return nil }
+        self.init(modifiers: Set(held), key: key)
+    }
+
+    public init(from decoder: Decoder) throws {
+        let text = try decoder.singleValueContainer().decode(String.self)
+        guard let shortcut = Shortcut(text) else {
+            throw FileError("\"\(text)\" isn't a shortcut. Join ctrl, alt, shift or cmd to a key with +, like ctrl+alt+cmd+t.")
+        }
+        self = shortcut
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(text)
+    }
+
+    public var text: String { (Modifier.allCases.filter(modifiers.contains).map(\.rawValue) + [key]).joined(separator: "+") }
+
+    /// How macOS draws it: ⌃⌥⌘T.
+    public var symbols: [String] {
+        let marks: [Modifier: String] = [.ctrl: "⌃", .alt: "⌥", .shift: "⇧", .cmd: "⌘"]
+        let named = ["space": "Space", "return": "↩", "tab": "⇥", "escape": "⎋", "left": "←", "right": "→", "up": "↑", "down": "↓"]
+        return Modifier.allCases.filter(modifiers.contains).map { marks[$0]! } + [named[key] ?? key.uppercased()]
+    }
+
+    public var keyCode: Int { Self.keys[key]! }
+
+    /// Key positions on a US keyboard, as Carbon numbers them.
+    private static let keys: [String: Int] = [
+        "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12, "w": 13, "e": 14, "r": 15,
+        "y": 16, "t": 17, "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23, "=": 24, "9": 25, "7": 26, "-": 27, "8": 28, "0": 29,
+        "]": 30, "o": 31, "u": 32, "[": 33, "i": 34, "p": 35, "return": 36, "l": 37, "j": 38, "'": 39, "k": 40, ";": 41, "\\": 42,
+        ",": 43, "/": 44, "n": 45, "m": 46, ".": 47, "tab": 48, "space": 49, "`": 50, "escape": 53,
+        "f1": 122, "f2": 120, "f3": 99, "f4": 118, "f5": 96, "f6": 97, "f7": 98, "f8": 100, "f9": 101, "f10": 109, "f11": 103, "f12": 111,
+        "left": 123, "right": 124, "down": 125, "up": 126,
+    ]
+}

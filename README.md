@@ -7,6 +7,8 @@ A menu bar tiling window manager for macOS 14 and later.
 - **Retile Active Space** (`⌃⌥⌘T`) puts every window back in a tile. Drag a window onto another tile first and they swap.
 - **Focus** (`⌃⌥⌘F`) centers the current window in a square at 80% of the screen height and hides the rest. Press it again to put everything back.
 - **Workspaces.** `⌃⌥⌘S` saves the windows on the current space. `⌃⌥⌘1`–`9` reload them, opening apps that aren't running.
+- **Editable by agents.** Windows, workspaces and settings are plain files in `~/.config/retile`, applied as soon as
+  they are saved. Retile writes an `AGENTS.md` there that explains them, and `error.txt` when an edit has a mistake.
 
 ## Build
 
@@ -14,8 +16,7 @@ A menu bar tiling window manager for macOS 14 and later.
     ditto build/Retile.app /Applications/Retile.app
     swift test                  # layout and workspace logic
 
-A short guide opens on first launch and asks for Accessibility access. Workspaces are saved in
-`~/Library/Application Support/Retile/workspaces.json`.
+A short guide opens on first launch and asks for Accessibility access.
 
 Local builds are ad-hoc signed with a fixed identifier so the permission survives rebuilds. Any app claiming
 that identifier would share it, so sign with a Developer ID before distributing.
@@ -31,7 +32,8 @@ Debug builds also accept `RETILE_DEFAULTS` (a separate settings domain), `RETILE
 
 ## Code
 
-- `Sources/TileCore`: the BSP tree, window reconciliation and workspace matching. Pure and tested.
-- `Sources/Retile`: `Tiler` decides what moves, `WindowSystem` moves it, `Panel` and `Guide` are
+- `Sources/TileCore`: the BSP tree, window reconciliation, workspace matching and the file formats. Pure and tested.
+- `Sources/Retile`: `Tiler` decides what moves, `WindowSystem` moves it, `SharedFolder` syncs the files agents
+  edit, `Panel` and `Guide` are
   the interface, and `AppDelegate` connects them.
 - `Resources/AppIcon.icon`: the app icon. Opens in Icon Composer.

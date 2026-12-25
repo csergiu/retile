@@ -66,7 +66,7 @@ struct Guide: View {
             model.allowed ? "Accessibility access is on, so you’re ready to tile."
                 : "macOS asks for Accessibility access before an app can resize windows. Retile uses it to see which windows are open and to move them, and nothing else."
         case .tiling: "Each new window takes half of the one you’re using, shown here in yellow. Close it and the space goes back."
-        case .moving: "Windows stay where you drop them. Drag one, then retile to put everything back in place. Drop it on another window first and they swap."
+        case .moving: "Drag a window or snap it with a shortcut, and it stays there. Retile to put everything back in place. Drop one on another first and they swap."
         case .focus: "Focus centers the window you’re using and hides the rest. Turn it off and everything goes back exactly where it was."
         case .workspaces: "Press \(keys(\.saveWorkspace)) to save your windows as a workspace, and \(keys(\.reloadWorkspace)) to bring the first one back. Apps that aren’t running will open."
         case .agents: "Your windows, workspaces and settings are plain files in ~/.config/retile. Any agent that can edit files can change them, and Retile applies each change as it’s saved."
@@ -100,6 +100,15 @@ struct Guide: View {
             }
         case .moving:
             StageBar {
+                ForEach([Placement.leftHalf, .center], id: \.self) { placement in
+                    Button { move { desktop.place(placement) } } label: {
+                        HStack(spacing: 10) {
+                            Text(placement.title)
+                            if let shortcut = model.config.shortcuts.placements[placement] { Keys(shortcut: shortcut, onWall: true) }
+                        }
+                    }
+                    .accessibilityLabel("\(placement.title) in the demo")
+                }
                 Button { move { desktop.retile() } } label: {
                     HStack(spacing: 10) { Text("Retile"); Keys(shortcut: model.config.shortcuts.retile, onWall: true) }
                 }
@@ -171,7 +180,7 @@ struct Guide: View {
     /// Sets the desktop up for the page.
     private func enter() async {
         model.demo = switch page {
-        case .moving: .init(retile: { move { desktop.retile() } })
+        case .moving: .init(retile: { move { desktop.retile() } }, move: { p in move { desktop.place(p) } })
         case .focus: .init(focus: { move { desktop.toggleFocus() } })
         default: nil
         }

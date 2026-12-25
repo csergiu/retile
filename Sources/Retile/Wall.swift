@@ -1,0 +1,93 @@
+import SwiftUI
+import TileCore
+
+/// Something in the panel you can point at to see what it would do.
+enum Pointed: Equatable {
+    case retile, focus, move(Placement)
+}
+
+/// The displays as they are now, in the icon's colours, with the current window in marigold.
+/// Pointing at an action slides the tiles to where they would go.
+struct Wall: View {
+    let model: Model
+    let pointed: Pointed?
+    let width: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private let padding: CGFloat = 14, tallest: CGFloat = 150
+
+    var body: some View {
+        let sizes = model.screens.map(\.size)
+        let gaps = CGFloat(max(sizes.count - 1, 0)) * 8
+        // One scale for every display, so they keep their relative sizes.
+        let scale = min((width - 2 * padding - gaps) / max(sizes.reduce(0) { $0 + $1.width }, 1), tallest / max(sizes.map(\.height).max() ?? 1, 1))
+        HStack(alignment: .center, spacing: 8) {
+            ForEach(model.screens) { screen in display(screen, scale) }
+        }
+        .padding(padding)
+        .frame(width: width)
+        .background(Style.wall)
+        .background(alignment: .top) { Style.cobaltLight.frame(height: 40).offset(y: -30) } // colours the popover's arrow
+        .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.82), value: pointed)
+        .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.82), value: model.current)
+        .accessibilityHidden(true)
+    }
+
+    private func display(_ screen: Model.Screen, _ scale: CGFloat) -> some View {
+        let size = CGSize(width: screen.size.width * scale, height: screen.size.height * scale)
+        let windows = model.current.first { $0.displayID == screen.id }?.windows ?? []
+        let isActive = windows.contains { $0.id == model.currentWindow }
+        return ZStack(alignment: .topLeading) {
+            RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Style.slot.opacity(0.42))
+            if windows.isEmpty {
+                Text("No windows here").foregroundStyle(.white.opacity(0.75)).frame(width: size.width, height: size.height)
+            }
+            ForEach(windows, id: \.id) { window in
+                let isCurrent = window.id == model.currentWindow
+                let frame = destination(of: window, on: screen).absolute(in: CGRect(origin: .zero, size: size).insetBy(dx: 2, dy: 2)).insetBy(dx: 1, dy: 1)
+                MiniWindow(bundleID: window.bundleID, size: frame.size, corner: 6, isCurrent: isCurrent)
+                    .offset(x: frame.minX, y: frame.minY)
+                    .opacity(pointed == .focus && !model.focusing && isActive && !isCurrent ? 0 : 1)
+                    .zIndex(isCurrent ? 1 : 0)
+            }
+        }
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
+        .clipShape(.rect(cornerRadius: 9, style: .continuous))
+    }
+
+    private func destination(of window: SavedWindow, on screen: Model.Screen) -> CGRect {
+        let usable = CGRect(origin: .zero, size: screen.size), isCurrent = window.id == model.currentWindow
+        switch pointed {
+        case .retile:
+            return screen.isActive ? model.retiled[window.id] ?? window.frame : window.frame
+        case .focus where isCurrent && !model.focusing:
+            return usable.centredSquare(share: model.config.focusHeight).relative(to: usable)
+        case .move(.restore) where isCurrent:
+            return model.restored ?? window.frame
+        case .move(let placement) where isCurrent:
+            let now = window.frame.absolute(in: usable)
+            return placement.frame(for: now, in: usable, gap: model.config.gap)?.relative(to: usable) ?? window.frame
+        default:
+            return window.frame
+        }
+    }
+}
+
+/// A window in miniature, with its app's icon.
+struct MiniWindow: View {
+    let bundleID: String
+    let size: CGSize
+    let corner: CGFloat
+    var isCurrent = false
+
+    var body: some View {
+        let icon = min(min(size.width, size.height) * 0.52, 36)
+        RoundedRectangle(cornerRadius: corner, style: .continuous)
+            .fill(isCurrent ? Style.marigold : Style.porcelain)
+            .shadow(color: .black.opacity(isCurrent ? 0.35 : 0.25), radius: isCurrent ? 3 : 1, y: isCurrent ? 1.5 : 0.5)
+            .overlay {
+                if let image = AppIcons.icon(for: bundleID) { Image(nsImage: image).resizable().frame(width: icon, height: icon) }
+            }
+            .frame(width: max(size.width, 3), height: max(size.height, 3))
+    }
+}

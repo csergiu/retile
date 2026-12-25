@@ -59,7 +59,7 @@ A list. The first nine reload with the `reloadWorkspace` shortcut and their posi
 - `gap`: points between windows, from 0 to 100.
 - `focusHeight`: size of the Focus square as a share of the display's height, from 0.2 to 1.
 - `shortcuts`: `retile`, `focus`, `saveWorkspace` and `reloadWorkspace`. Join `ctrl`, `alt`, `shift` or `cmd` to a key
-  with `+`, like `ctrl+alt+cmd+t`. `reloadWorkspace` must end in `1`; workspaces 2 to 9 follow from it.
+  with `+`, like `ctrl+alt+cmd+t`. For one side only, use `leftalt`, `rightalt`, `leftcmd` or `rightcmd`. `reloadWorkspace` must end in `1`; workspaces 2 to 9 follow from it.
   The rest, from `leftHalf` to `restore`, move the current window. Set one of those to `null` for no shortcut.
 
 Anything you leave out uses its default.

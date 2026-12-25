@@ -96,16 +96,7 @@ struct LayoutPicture: View {
             ForEach(Array(windows.enumerated()), id: \.offset) { _, window in
                 let frame = window.frame.absolute(in: CGRect(origin: .zero, size: size).insetBy(dx: margin, dy: margin))
                     .insetBy(dx: margin / 2, dy: margin / 2)
-                let icon = min(frame.width, frame.height) * 0.52
-                RoundedRectangle(cornerRadius: corner * 0.55, style: .continuous)
-                    .fill(Style.porcelain)
-                    .shadow(color: .black.opacity(0.25), radius: 1, y: 0.5)
-                    .overlay {
-                        if let image = AppIcons.icon(for: window.bundleID) {
-                            Image(nsImage: image).resizable().frame(width: min(icon, 40), height: min(icon, 40))
-                        }
-                    }
-                    .frame(width: max(frame.width, 3), height: max(frame.height, 3))
+                MiniWindow(bundleID: window.bundleID, size: frame.size, corner: corner * 0.55)
                     .offset(x: frame.minX, y: frame.minY)
             }
         }

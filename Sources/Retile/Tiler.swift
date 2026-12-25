@@ -104,6 +104,29 @@ final class Tiler {
         CurrentLayout(focus: focusing.map { Int($0.window.id) }, displays: describe(WindowSystem.snapshot(), Display.all()))
     }
 
+    /// The window that commands apply to: the focused one, the last one that was, or the one in front.
+    var currentWindow: CGWindowID? {
+        if let id = WindowSystem.focusedWindow()?.windowID { return id }
+        let frontToBack = WindowSystem.windowList(.optionOnScreenOnly).map(\.id)
+        return focus.first(where: frontToBack.contains) ?? frontToBack.first { owners[$0] != nil }
+    }
+
+    /// Where windows would go on retiling now, as fractions of their display.
+    func retilePreview() -> [Int: CGRect] {
+        let windows = WindowSystem.snapshot().windows
+        return Display.all().reduce(into: [:]) { result, display in
+            guard var layout = spaces[display.key]?.layout else { return }
+            let mine = windows.filter { layout.ids.contains($0.id) }
+            layout.adopt(centres: Dictionary(uniqueKeysWithValues: mine.map { ($0.id, $0.frame.centre) }), in: display.usable)
+            for (id, frame) in layout.frames(in: display.usable, gap: config.gap) { result[Int(id)] = frame.relative(to: display.usable) }
+        }
+    }
+
+    /// Where Restore would put a window.
+    func restorePreview(_ id: CGWindowID) -> CGRect? {
+        beforeMove[id].flatMap { frame in Display.all().owning(frame).map { frame.relative(to: $0.usable) } }
+    }
+
     private func describe(_ snapshot: WindowSystem.Snapshot, _ displays: [Display]) -> [SavedDisplay] {
         displays.compactMap { display -> SavedDisplay? in
             guard let layout = spaces[display.key]?.layout else { return nil }
@@ -198,7 +221,8 @@ final class Tiler {
     /// Returns false when there is nothing to move, or nothing to restore.
     func move(to placement: Placement) -> Bool {
         // From the panel, Retile itself may still be in front, so use the last window that had focus.
-        guard let window = WindowSystem.currentWindow() ?? WindowSystem.snapshot().windows.first(where: { $0.id == focus.first }),
+        let current = currentWindow
+        guard let window = WindowSystem.currentWindow() ?? WindowSystem.snapshot().windows.first(where: { $0.id == current }),
               let display = Display.all().owning(window.frame) else { return false }
 
         if placement == .restore {
@@ -230,7 +254,7 @@ final class Tiler {
 
         let (snapshot, displays) = sync(moving: false)
         // From the panel, Retile itself is in front, so use the last window that had focus.
-        let current = id ?? WindowSystem.focusedWindow()?.windowID ?? focus.first
+        let current = id ?? currentWindow
         guard let window = snapshot.windows.first(where: { $0.id == current }),
               let display = displays.owning(window.frame) else { return false }
         reload = nil

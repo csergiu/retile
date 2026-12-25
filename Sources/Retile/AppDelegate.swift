@@ -141,10 +141,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
 
     private func refresh() {
         syncLoginItem()
-        model.current = allowed ? tiler.capture(name: "").displays : []
+        if allowed { showCurrent() }
+    }
+
+    /// Puts what is on screen on the panel's wall.
+    private func showCurrent() {
+        model.current = tiler.capture(name: "").displays
+        model.currentWindow = tiler.currentWindow.map(Int.init)
+        model.retiled = tiler.retilePreview()
+        model.restored = tiler.currentWindow.flatMap(tiler.restorePreview)
+        let active = model.current.first { $0.windows.contains { $0.id == model.currentWindow } }?.displayID
+        model.screens = Display.all().map { .init(id: $0.id, size: $0.usable.size, isActive: active == nil || $0.id == active) }
     }
 
     // MARK: Guide
+
+    /// Starts the guide from its first page, even if it is already open.
+    func replayGuide() {
+        guide?.close()
+        showGuide()
+    }
 
     func showGuide() {
         if guide == nil {
@@ -205,12 +221,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     }
 
     func move(to placement: Placement) {
+        if let demo = model.demo?.move, guide?.isKeyWindow == true { return demo(placement) }
         if !tiler.move(to: placement) { NSSound.beep() }
+    }
+
+    /// Moves the window with the panel still open, and updates the wall to match.
+    func resize(_ placement: Placement) {
+        move(to: placement)
+        showCurrent()
     }
 
     func setAutomatic(_ on: Bool) {
         changeSetting { $0.tileAutomatically = on }
-        if on { model.current = tiler.capture(name: "").displays }
+        if on { showCurrent() }
+    }
+
+    /// Holds a different key with F for Focus.
+    func setPowerKey(_ modifier: Shortcut.Modifier) {
+        changeSetting {
+            let next = Shortcut(modifiers: [modifier], key: $0.shortcuts.focus.key)
+            $0.shortcuts.focus = next
+            // The same checks as for an edited file, such as whether something else uses it.
+            $0 = try JSONDecoder().decode(Config.self, from: JSONEncoder().encode($0))
+        }
     }
 
     func setOpenAtLogin(_ on: Bool) {
@@ -226,6 +259,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
             try folder.write({ next = model.config; try edit(&next); return next }(), to: .config)
             model.config = next
             tiler.config = next
+            registerHotKeys()
         } catch {
             dismissPanel { self.alert("Couldn’t change that setting", FileError.describe(error)) }
         }

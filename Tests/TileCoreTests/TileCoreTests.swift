@@ -142,6 +142,20 @@ final class TileCoreTests: XCTestCase {
         XCTAssertTrue(message(#"{"shortcuts":{"center":"ctrl+alt+u"}}"#) { try JSONDecoder().decode(Config.self, from: $0) }.contains("two shortcuts"))
     }
 
+    func testPowerKeysTellSidesApart() throws {
+        let f = 3, left: UInt64 = 0x100008, right: UInt64 = 0x100010
+        let focus = Shortcuts().focus
+        XCTAssertEqual(focus.text, "rightcmd+f"); XCTAssertEqual(focus.symbols, ["Right ⌘", "F"]); XCTAssertTrue(focus.hasSide)
+        XCTAssertTrue(focus.matches(keyCode: f, flags: right | 0x100)); XCTAssertFalse(focus.matches(keyCode: f, flags: left))
+        XCTAssertFalse(focus.matches(keyCode: f, flags: left | right)); XCTAssertFalse(focus.matches(keyCode: f, flags: right | 0x20002))
+        XCTAssertFalse(focus.matches(keyCode: 5, flags: right)); XCTAssertFalse(focus.matches(keyCode: f, flags: 0))
+        XCTAssertTrue(Shortcut("rightoption+f")!.matches(keyCode: f, flags: 0x80040)); XCTAssertFalse(Shortcut("leftalt+f")!.matches(keyCode: f, flags: 0x80040))
+        XCTAssertEqual(Shortcut("Right Cmd+f"), nil)
+        func m(_ s: String) -> String { message(s) { try JSONDecoder().decode(Config.self, from: $0) } }
+        XCTAssertTrue(m(#"{"shortcuts":{"focus":"rightcmd+f","center":"cmd+f"}}"#).contains("two shortcuts"))
+        XCTAssertEqual(m(#"{"shortcuts":{"focus":"rightcmd+f","center":"leftcmd+f"}}"#), "accepted")
+    }
+
     // MARK: Files
 
     func window(_ id: Int, _ x: Double = 0) -> SavedWindow {

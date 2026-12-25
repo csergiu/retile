@@ -9,7 +9,7 @@ public struct Config: Codable, Equatable {
     /// Points between windows and around the edge.
     public var gap: CGFloat = 8
     /// Size of the Focus square, as a share of the display's height.
-    public var focusHeight: CGFloat = 0.8
+    public var focusHeight: CGFloat = 1
     public var shortcuts = Shortcuts()
 
     public init() {}
@@ -31,7 +31,7 @@ public struct Config: Codable, Equatable {
 
 public struct Shortcuts: Codable, Equatable {
     public var retile = Shortcut("ctrl+alt+cmd+t")!
-    public var focus = Shortcut("ctrl+alt+cmd+f")!
+    public var focus = Shortcut("rightcmd+f")!
     public var saveWorkspace = Shortcut("ctrl+alt+cmd+s")!
     /// The first nine workspaces use this with their own number in place of 1.
     public var reloadWorkspace = Shortcut("ctrl+alt+cmd+1")!
@@ -57,8 +57,9 @@ public struct Shortcuts: Codable, Equatable {
         guard reloadWorkspace.key == "1" else {
             throw FileError("\"reloadWorkspace\" should end in 1, like ctrl+alt+cmd+1. Workspaces 2 to 9 follow from it.")
         }
-        if let twice = ([retile, focus, saveWorkspace] + (1...9).map(workspace) + Placement.allCases.compactMap { placements[$0] }).repeated {
-            throw FileError("\(twice.text) is used for two shortcuts.")
+        let all = [retile, focus, saveWorkspace] + (1...9).map(workspace) + Placement.allCases.compactMap { placements[$0] }
+        for (i, shortcut) in all.enumerated() where all[..<i].contains(where: shortcut.overlaps) {
+            throw FileError("\(shortcut.text) is used for two shortcuts.")
         }
     }
 
@@ -76,17 +77,35 @@ public struct Shortcuts: Codable, Equatable {
 }
 
 public struct Shortcut: Codable, Hashable {
-    public enum Modifier: String, CaseIterable { case ctrl, alt, shift, cmd }
+    public enum Modifier: String, CaseIterable {
+        case ctrl, alt, leftAlt = "leftalt", rightAlt = "rightalt", shift, cmd, leftCmd = "leftcmd", rightCmd = "rightcmd"
+
+        /// The same key without a side.
+        public var anySide: Modifier {
+            switch self {
+            case .leftAlt, .rightAlt: .alt
+            case .leftCmd, .rightCmd: .cmd
+            default: self
+            }
+        }
+    }
+
+    /// Single keys that can be held with F for Focus.
+    public static let powerKeys: [(modifier: Modifier, name: String)] = [
+        (.leftAlt, "Left Option"), (.rightAlt, "Right Option"), (.leftCmd, "Left Command"), (.rightCmd, "Right Command"), (.ctrl, "Control"),
+    ]
 
     public let modifiers: Set<Modifier>
     public let key: String
 
-    init(modifiers: Set<Modifier>, key: String) { self.modifiers = modifiers; self.key = key }
+    public init(modifiers: Set<Modifier>, key: String) { self.modifiers = modifiers; self.key = key }
 
     /// Reads "ctrl+alt+cmd+t". Nil if a part isn't known, or without ctrl, alt or cmd to hold.
     public init?(_ text: String) {
         let names: [String: Modifier] = ["ctrl": .ctrl, "control": .ctrl, "alt": .alt, "option": .alt, "opt": .alt,
-                                         "shift": .shift, "cmd": .cmd, "command": .cmd]
+                                         "shift": .shift, "cmd": .cmd, "command": .cmd,
+                                         "leftalt": .leftAlt, "leftoption": .leftAlt, "rightalt": .rightAlt, "rightoption": .rightAlt,
+                                         "leftcmd": .leftCmd, "leftcommand": .leftCmd, "rightcmd": .rightCmd, "rightcommand": .rightCmd]
         var parts = text.lowercased().split(separator: "+", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
         guard let key = parts.popLast(), Self.keys[key] != nil else { return nil }
         let held = parts.compactMap { names[$0] }
@@ -111,9 +130,32 @@ public struct Shortcut: Codable, Hashable {
 
     /// How macOS draws it: ⌃⌥⌘T.
     public var symbols: [String] {
-        let marks: [Modifier: String] = [.ctrl: "⌃", .alt: "⌥", .shift: "⇧", .cmd: "⌘"]
+        let marks: [Modifier: String] = [.ctrl: "⌃", .alt: "⌥", .shift: "⇧", .cmd: "⌘", .leftAlt: "Left ⌥",
+                                         .rightAlt: "Right ⌥", .leftCmd: "Left ⌘", .rightCmd: "Right ⌘"]
         let named = ["space": "Space", "return": "↩", "tab": "⇥", "escape": "⎋", "delete": "⌫", "left": "←", "right": "→", "up": "↑", "down": "↓"]
         return Modifier.allCases.filter(modifiers.contains).map { marks[$0]! } + [named[key] ?? key.uppercased()]
+    }
+
+    /// True if it matters which of two like keys is held.
+    public var hasSide: Bool { modifiers.contains { $0 != $0.anySide } }
+
+    /// True if one key press could mean both.
+    func overlaps(_ other: Shortcut) -> Bool {
+        guard key == other.key, Set(modifiers.map(\.anySide)) == Set(other.modifiers.map(\.anySide)) else { return false }
+        return !modifiers.contains { mine in other.modifiers.contains { $0 != mine && $0.anySide == mine.anySide && $0 != $0.anySide && mine != mine.anySide } }
+    }
+
+    /// Compares with a key event's flags, which say which side each key is on.
+    public func matches(keyCode: Int, flags: UInt64) -> Bool {
+        guard keyCode == self.keyCode else { return false }
+        func held(_ mask: UInt64) -> Bool { flags & mask != 0 }
+        func fits(_ any: Modifier, _ left: Modifier, _ right: Modifier, _ either: UInt64, _ leftMask: UInt64, _ rightMask: UInt64) -> Bool {
+            if modifiers.contains(any) { return held(either) }
+            return held(either) == (modifiers.contains(left) || modifiers.contains(right))
+                && held(leftMask) == modifiers.contains(left) && held(rightMask) == modifiers.contains(right)
+        }
+        return held(0x40000) == modifiers.contains(.ctrl) && held(0x20000) == modifiers.contains(.shift)
+            && fits(.alt, .leftAlt, .rightAlt, 0x80000, 0x20, 0x40) && fits(.cmd, .leftCmd, .rightCmd, 0x100000, 0x08, 0x10)
     }
 
     public var keyCode: Int { Self.keys[key]! }

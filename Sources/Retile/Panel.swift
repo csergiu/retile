@@ -12,8 +12,15 @@ final class Model {
     var workspaces: [Workspace] = []
     /// The windows on screen when the panel opened.
     var current: [SavedDisplay] = []
+    /// The window that actions apply to.
+    var currentWindow: Int?
+    /// Where each window would go on retiling, and where the current one would go on restoring, as fractions.
+    var retiled: [Int: CGRect] = [:]
+    var restored: CGRect?
+    struct Screen: Identifiable { let id: String, size: CGSize, isActive: Bool }
+    var screens: [Screen] = []
     /// What the shortcuts do while the guide is showing them, so they work on the demo.
-    struct Demo { var retile: (() -> Void)?, focus: (() -> Void)? }
+    struct Demo { var retile: (() -> Void)?, focus: (() -> Void)?, move: ((Placement) -> Void)? }
     @ObservationIgnored var demo: Demo?
 }
 
@@ -21,34 +28,95 @@ final class Model {
 struct Panel: View {
     let model: Model
     unowned let app: AppDelegate
+    @State private var pointed: Pointed?
     private let width: CGFloat = 348
 
+    private var shortcuts: Shortcuts { model.config.shortcuts }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            if let error = model.fileError { mistake(error) }
-            if model.allowed { space } else { access }
-            workspaces
-            Divider()
-            Toggle(isOn: Binding(get: { model.config.openAtLogin }, set: { app.setOpenAtLogin($0) })) {
-                Text("Open at login").frame(maxWidth: .infinity, alignment: .leading)
+        VStack(alignment: .leading, spacing: 0) {
+            if model.allowed { Wall(model: model, pointed: pointed, width: width) }
+            VStack(alignment: .leading, spacing: 16) {
+                if let error = model.fileError { mistake(error) }
+                if model.allowed {
+                    actions
+                } else {
+                    access
+                }
+                workspaces
             }
-            .toggleStyle(.switch)
-            .accessibilityLabel("Open at login")
-            .controlSize(.small)
-            .tint(Style.cobaltLight)
-            HStack {
-                Button("Guide") { app.dismissPanel { app.showGuide() } }
-                Spacer()
-                Button("Show Files") { app.dismissPanel(refocus: false) { app.showFiles() } }
-                Spacer()
-                Button("Quit Retile") { NSApp.terminate(nil) }
-            }
-            .buttonStyle(QuietButton())
-            .padding(.horizontal, -8)
-            .padding(.vertical, -6)
+            .padding(16)
         }
-        .padding(16)
         .frame(width: width)
+    }
+
+    // MARK: Actions
+
+    @ViewBuilder private var actions: some View {
+        HStack(spacing: 8) {
+            Button { app.dismissPanel { app.retile() } } label: {
+                HStack {
+                    Text("Retile Active Space")
+                    Spacer()
+                    Keys(shortcut: shortcuts.retile, onWall: true)
+                }
+            }
+            .buttonStyle(MainButton())
+            .onHover { point($0, .retile) }
+            .accessibilityLabel("Retile Active Space")
+            appMenu
+        }
+        HStack(spacing: 8) {
+            Toggle(isOn: Binding(get: { model.focusing }, set: { _ in app.dismissPanel { app.toggleFocus() } })) {
+                SwitchLabel(title: "Focus", detail: shortcuts.focus.symbols.joined(), symbol: "square.inset.filled")
+            }
+            .onHover { point($0, .focus) }
+            .accessibilityLabel("Focus on current window")
+            Toggle(isOn: Binding(get: { model.config.tileAutomatically }, set: { app.setAutomatic($0) })) {
+                SwitchLabel(title: "Tile automatically", detail: model.config.tileAutomatically ? "On" : "Off", symbol: "square.split.2x1.fill")
+            }
+            .accessibilityLabel("Tile automatically")
+        }
+        .toggleStyle(TileSwitch())
+        Moves(shortcuts: shortcuts, pointed: pointed, point: point) { placement in
+            // You rarely want just one step of these, so the panel stays for the next.
+            if [.smaller, .larger].contains(placement) { app.resize(placement) } else { app.dismissPanel { app.move(to: placement) } }
+        }
+    }
+
+    private func point(_ inside: Bool, _ target: Pointed) {
+        if inside { pointed = target } else if pointed == target { pointed = nil }
+    }
+
+    /// The one key held for Focus, or nil if the shortcut was set to something else in config.json.
+    private var powerKey: Shortcut.Modifier? { shortcuts.focus.modifiers.count == 1 ? shortcuts.focus.modifiers.first : nil }
+
+    /// Everything about the app rather than your windows.
+    private var appMenu: some View {
+        Menu {
+            Toggle("Open at Login", isOn: Binding(get: { model.config.openAtLogin }, set: { app.setOpenAtLogin($0) }))
+            Picker("Power Key for Focus", selection: Binding(get: { powerKey }, set: { if let key = $0 { app.setPowerKey(key) } })) {
+                ForEach(Shortcut.powerKeys, id: \.modifier) { key in
+                    Text("\(key.name) + \(shortcuts.focus.key.uppercased())").tag(Optional(key.modifier))
+                }
+            }
+            .pickerStyle(.menu)
+            Divider()
+            Button("Replay Guide") { app.dismissPanel(refocus: false) { app.replayGuide() } }
+            Divider()
+            Button("Show Files") { app.dismissPanel(refocus: false) { app.showFiles() } }
+            Button("Copy Prompt for Agents") { app.copyAgentPrompt() }
+            Divider()
+            Button("Quit Retile") { NSApp.terminate(nil) }
+        } label: {
+            Image(systemName: "gearshape.fill").font(.system(size: 14))
+        }
+        .menuStyle(.button)
+        .buttonStyle(SquareButton())
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Settings")
+        .accessibilityLabel("Settings")
     }
 
     private func mistake(_ error: String) -> some View {
@@ -68,110 +136,151 @@ struct Panel: View {
             Text("Turn on Retile in Accessibility settings to start tiling.")
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            Button("Open Accessibility Settings") { app.dismissPanel(refocus: false) { app.askForAccess() } }
+            HStack(spacing: 8) {
+                Button { app.dismissPanel(refocus: false) { app.askForAccess() } } label: {
+                    Text("Open Accessibility Settings").frame(maxWidth: .infinity)
+                }
                 .buttonStyle(MainButton())
+                appMenu
+            }
         }
     }
 
-    private var space: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            LayoutPicture(displays: model.current, height: 160, maxWidth: width - 32)
-                .frame(maxWidth: .infinity)
-            Button { app.dismissPanel { app.retile() } } label: {
-                HStack {
-                    Text("Retile Active Space")
-                    Spacer()
-                    Keys(shortcut: model.config.shortcuts.retile, onWall: true)
-                }
-            }
-            .buttonStyle(MainButton())
-            .accessibilityLabel("Retile Active Space")
-            Moves(shortcuts: model.config.shortcuts, app: app)
-            Toggle(isOn: Binding(get: { model.focusing }, set: { _ in app.dismissPanel { app.toggleFocus() } })) {
-                HStack {
-                    Text("Focus on current window")
-                    Spacer()
-                    Text(model.config.shortcuts.focus.symbols.joined()).foregroundStyle(.secondary)
-                }
-            }
-            .toggleStyle(.switch)
-            .accessibilityLabel("Focus on current window")
-            .controlSize(.small)
-            .tint(Style.cobaltLight)
-            Toggle(isOn: Binding(get: { model.config.tileAutomatically }, set: { app.setAutomatic($0) })) {
-                Text("Tile automatically").frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .toggleStyle(.switch)
-            .accessibilityLabel("Tile automatically")
-            .controlSize(.small)
-            .tint(Style.cobaltLight)
-        }
-    }
+    // MARK: Workspaces
 
     private var workspaces: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Workspaces").font(.headline).padding(.bottom, 2)
+            HStack {
+                Text("Workspaces").font(.headline)
+                Spacer()
+                Button { app.dismissPanel { app.saveWorkspace() } } label: { Label("Save", systemImage: "plus") }
+                    .buttonStyle(QuietButton())
+                    .padding(.trailing, -8)
+                    .disabled(!model.allowed)
+                    .help("Save these windows as a workspace (\(shortcuts.saveWorkspace.symbols.joined()))")
+                    .accessibilityLabel("Save Workspace…")
+            }
             if model.workspaces.isEmpty {
                 Text("Save the windows you have open now, and bring them back in the same places later.")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.bottom, 4)
             } else if model.workspaces.count > 5 {
                 ScrollView { rows }.scrollIndicators(.never).frame(height: 268)
             } else {
                 rows
             }
-            Button { app.dismissPanel { app.saveWorkspace() } } label: {
-                HStack {
-                    Image(systemName: "plus")
-                    Text("Save Workspace…")
-                    Spacer()
-                    Keys(shortcut: model.config.shortcuts.saveWorkspace)
-                }
-            }
-            .buttonStyle(QuietButton())
-            .padding(.horizontal, -8)
-            .disabled(!model.allowed)
-            .accessibilityLabel("Save Workspace…")
         }
     }
 
     private var rows: some View {
         VStack(spacing: 2) {
             ForEach(Array(model.workspaces.enumerated()), id: \.element.id) { i, workspace in
-                WorkspaceRow(workspace: workspace, shortcut: i < 9 ? model.config.shortcuts.workspace(i + 1) : nil, allowed: model.allowed, app: app)
+                WorkspaceRow(workspace: workspace, shortcut: i < 9 ? shortcuts.workspace(i + 1) : nil, allowed: model.allowed, app: app)
             }
         }
         .padding(.horizontal, -8)
     }
 }
 
-/// Every place to send the current window. Pointing at one names it and shows its shortcut.
+/// Every place to send the current window: positions on the left, sizes on the right.
+/// Pointing at one names it, shows its shortcut and previews it on the wall.
 private struct Moves: View {
     let shortcuts: Shortcuts
-    unowned let app: AppDelegate
-    @State private var pointed: Placement?
+    let pointed: Pointed?
+    let point: (Bool, Pointed) -> Void
+    let move: (Placement) -> Void
+
+    private static let rows: [([Placement], [Placement])] = [
+        ([.leftHalf, .rightHalf, .centerHalf, .topHalf, .bottomHalf], [.maximize, .almostMaximize]),
+        ([.firstThird, .centerThird, .lastThird, .firstTwoThirds, .lastTwoThirds], [.smaller, .larger]),
+        ([.topLeft, .topRight, .bottomLeft, .bottomRight, .center], [.maximizeHeight, .restore]),
+    ]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(pointed?.title ?? "Move current window")
-                Spacer()
-                if let pointed, let shortcut = shortcuts.placements[pointed] {
-                    Text(shortcut.symbols.joined()).foregroundStyle(.secondary)
+                if case .move(let placement) = pointed {
+                    Text(placement.title)
+                    Spacer()
+                    if let shortcut = shortcuts.placements[placement] { Text(shortcut.symbols.joined()).foregroundStyle(.secondary) }
+                } else {
+                    Text("Move window").font(.headline)
+                    Spacer()
                 }
             }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 7), spacing: 4) {
-                ForEach(Placement.allCases, id: \.self) { placement in
-                    Button { app.dismissPanel { app.move(to: placement) } } label: { PlacementIcon(placement: placement) }
-                        .buttonStyle(TileButton())
-                        .onHover { inside in
-                            if inside { pointed = placement } else if pointed == placement { pointed = nil }
-                        }
-                        .accessibilityLabel(placement.title)
+            .frame(height: 16)
+            VStack(spacing: 5) {
+                ForEach(Self.rows, id: \.0) { positions, sizes in
+                    HStack(spacing: 5) {
+                        ForEach(positions, id: \.self, content: button)
+                        Spacer().frame(width: 7)
+                        ForEach(sizes, id: \.self, content: button)
+                    }
                 }
             }
         }
+    }
+
+    private func button(_ placement: Placement) -> some View {
+        Button { move(placement) } label: { PlacementIcon(placement: placement) }
+            .buttonStyle(TileButton())
+            .onHover { point($0, .move(placement)) }
+            .accessibilityLabel(placement.title)
+    }
+}
+
+private struct SwitchLabel: View {
+    let title: String, detail: String, symbol: String
+
+    var body: some View {
+        HStack(spacing: 9) {
+            Image(systemName: symbol).font(.system(size: 15)).frame(width: 18)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).lineLimit(1).fixedSize()
+                Text(detail).font(.caption).opacity(0.72)
+            }
+        }
+    }
+}
+
+/// A switch the size of a tile. Cobalt means on.
+private struct TileSwitch: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Button { configuration.isOn.toggle() } label: {
+            configuration.label
+                .padding(.horizontal, 10)
+                .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
+        }
+        .buttonStyle(Tile(isOn: configuration.isOn))
+        .accessibilityRepresentation { Toggle(isOn: configuration.$isOn) { configuration.label } }
+    }
+
+    private struct Tile: ButtonStyle {
+        let isOn: Bool
+        @State private var hovering = false
+
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label
+                .foregroundStyle(isOn ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                .background(isOn ? AnyShapeStyle(Style.cobaltLight) : AnyShapeStyle(Color.primary.opacity(hovering ? 0.1 : 0.06)),
+                            in: .rect(cornerRadius: 10, style: .continuous))
+                .brightness(configuration.isPressed ? -0.06 : 0)
+                .contentShape(.rect)
+                .onHover { hovering = $0 }
+        }
+    }
+}
+
+private struct SquareButton: ButtonStyle {
+    @State private var hovering = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(.secondary)
+            .frame(width: 34, height: 34)
+            .background(Color.primary.opacity(configuration.isPressed ? 0.16 : hovering ? 0.1 : 0.06), in: .rect(cornerRadius: 9, style: .continuous))
+            .contentShape(.rect)
+            .onHover { hovering = $0 }
     }
 }
 
@@ -211,6 +320,7 @@ private struct PlacementIcon: View {
         }
         .frame(width: size.width, height: size.height)
         .clipShape(.rect(cornerRadius: 3.5))
+        .foregroundStyle(.primary)
     }
 }
 
@@ -220,7 +330,7 @@ private struct TileButton: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .frame(maxWidth: .infinity, minHeight: 30)
-            .background(hovering ? Style.marigold.opacity(configuration.isPressed ? 0.8 : 0.45) : Color.primary.opacity(0.05),
+            .background(hovering ? Style.marigold.opacity(configuration.isPressed ? 1 : 0.75) : Color.primary.opacity(0.05),
                         in: .rect(cornerRadius: 7, style: .continuous))
             .contentShape(.rect)
             .onHover { hovering = $0 }

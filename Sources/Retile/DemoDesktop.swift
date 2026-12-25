@@ -73,6 +73,14 @@ final class DemoDesktop {
         }
     }
 
+    /// Sends the window in use somewhere, as the real shortcuts do.
+    func place(_ placement: Placement) {
+        guard let i = panes.firstIndex(where: { $0.id == focused }) else { return }
+        guard let frame = placement.frame(for: panes[i].frame, in: Self.area, gap: 10) else { return settle() } // Restore
+        focus(panes[i].id)
+        panes[panes.count - 1].frame = frame
+    }
+
     func toggleFocus() {
         guard !focusing else { return settle() }
         focusing = true

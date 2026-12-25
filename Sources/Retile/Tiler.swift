@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import TileCore
 
 /// Keeps one layout per Space and moves windows only when that layout changes.
@@ -22,6 +23,10 @@ final class Tiler {
     var config = Config() {
         didSet {
             // Only tile now if you asked for tiling: with it off, windows stay put until you retile.
+            if let focus = focusing, let display = Display.all().owning(focus.frame), oldValue.focusFrame(in: display.usable) != config.focusFrame(in: display.usable) {
+                glide(focus.window, to: config.focusFrame(in: display.usable), on: display) { _ in }
+            }
+            if config.dimOtherWindows != oldValue.dimOtherWindows { updateDimming() }
             guard observer != nil, config.tileAutomatically, !isFocusing else { return }
             if !oldValue.tileAutomatically || config.gap != oldValue.gap { retile() }
         }
@@ -73,20 +78,26 @@ final class Tiler {
     /// Where windows were before they were sent somewhere, and where they were sent.
     private var beforeMove: [CGWindowID: CGRect] = [:]
     private var afterMove: [CGWindowID: CGRect] = [:]
-    private let backdrop = Backdrop()
+    private let backdrop = Backdrop(color: NSColor(Style.stage))
+    private let dimmer = Backdrop(color: .black, opacity: 0.38, spaces: .canJoinAllSpaces)
     private var glides: [CGWindowID: Glide] = [:]
     private var observer: WindowObserver?
     private var pendingSync: DispatchWorkItem?
 
     func start() {
-        observer = WindowObserver(onChange: { [weak self] in self?.scheduleSync() }, onMove: { [weak self] in self?.onLayoutChange() })
+        observer = WindowObserver(onChange: { [weak self] in
+            self?.updateDimming() // right away, so it keeps up with you
+            self?.scheduleSync()
+        }, onMove: { [weak self] in self?.onLayoutChange() })
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
             for key in self.spaces.keys { self.spaces[key]!.tiled = false }
             if let window = self.focusing?.window { self.backdrop.rebuild(behind: window.id) }
+            if let id = self.currentWindow { self.dimmer.rebuild(behind: id) }
             self.scheduleSync()
         }
         rescueTuckedWindows()
+        updateDimming()
         sync()
     }
 
@@ -229,6 +240,17 @@ final class Tiler {
         NSWorkspace.shared.openApplication(at: url, configuration: configuration)
     }
 
+    /// Switches to a window.
+    func activate(_ id: CGWindowID) {
+        guard let window = WindowSystem.snapshot().windows.first(where: { $0.id == id }) else { return }
+        window.element.set(kAXMainAttribute, kCFBooleanTrue)
+        AXUIElementPerformAction(window.element, kAXRaiseAction as CFString)
+        NSRunningApplication(processIdentifier: window.pid)?.activate()
+    }
+
+    /// Windows from front to back.
+    var stacking: [Int] { WindowSystem.windowList(.optionOnScreenOnly).map { Int($0.id) } }
+
     // MARK: Moving the current window
 
     /// Sends the current window somewhere. Its tile stays its own, so retiling brings it back.
@@ -257,9 +279,25 @@ final class Tiler {
         return true
     }
 
+    // MARK: Dimming
+
+    /// Keeps the dimming right behind the window in use.
+    private func updateDimming() {
+        // Focus has its own stage.
+        guard observer != nil, config.dimOtherWindows, focusing == nil, returning == nil else { return dimmer.hide(duration: 0.2) }
+        guard let front = NSWorkspace.shared.frontmostApplication else { return }
+        if let window = WindowSystem.focusedWindow(), let id = window.windowID, window.value("AXFullScreen") != true {
+            dimmer.show(behind: id, duration: 0.2)
+        } else if WindowSystem.manages(front) {
+            dimmer.hide(duration: 0.2) // the desktop, or an app without windows
+        } else if let id = currentWindow {
+            dimmer.show(behind: id, duration: 0.2) // Retile itself, or something like Spotlight: leave it where it was
+        }
+    }
+
     // MARK: Focus
 
-    /// Centres the current window in a square and hides the rest, or puts everything back.
+    /// Centres the current window, or fills the screen with it, and hides the rest, or puts everything back.
     /// Returns false when there is no window to focus on.
     @discardableResult
     func toggleFocus(on id: CGWindowID? = nil) -> Bool {
@@ -286,8 +324,8 @@ final class Tiler {
             window.element.set(kAXMainAttribute, kCFBooleanTrue)
             AXUIElementPerformAction(window.element, kAXRaiseAction as CFString)
         }
-        let square = display.usable.centredSquare(share: config.focusHeight, gap: config.gap)
-        glide(window, to: square, on: display) { [weak self] arrived in
+        let target = config.focusFrame(in: display.usable)
+        glide(window, to: target, on: display) { [weak self] arrived in
             guard arrived, self?.focusing?.window.id == window.id, let actual = window.element.frame else { return }
             // A window that can't be that size still belongs in the middle.
             window.element.setOrigin(actual.centred(in: display.usable).origin)
@@ -304,6 +342,7 @@ final class Tiler {
         } else {
             clear()
         }
+        updateDimming()
         onFocusChange()
         onLayoutChange()
         return true
@@ -371,6 +410,7 @@ final class Tiler {
 
         let expected = Set(spaces.values.flatMap(\.layout.ids)).filter { id in owners[id].map { focus.hiddenApps.contains($0) } == true }
         returning = Returning(focus: focus, windows: expected, arrived: arrived, then: then)
+        updateDimming()
         onFocusChange()
         waitForReturn()
     }
@@ -408,6 +448,7 @@ final class Tiler {
             return
         }
         returning = nil
+        defer { updateDimming() }
         // Make the window you were using current again.
         // Skip it if you minimized it or moved on: raising would bring it back.
         if NSWorkspace.shared.frontmostApplication?.processIdentifier == window.pid,

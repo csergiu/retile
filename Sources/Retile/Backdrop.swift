@@ -1,25 +1,36 @@
-import AppKit
+import SwiftUI
 
-/// The dark stage behind the focused window. It hides everything else coming and going, and stays up during Focus.
-/// A plain colour rather than a blur, because macOS draws blurs as flat gray when Reduce Transparency is on.
+/// A sheet of colour right behind one window, over everything else.
+/// Focus uses a solid one as its stage, and dimming uses a faint one. Plain colour rather than a blur,
+/// because macOS draws blurs as flat gray when Reduce Transparency is on.
 final class Backdrop {
     private var panes: [NSWindow] = []
+    private let color: NSColor
+    private let opacity: CGFloat
+    private let spaces: NSWindow.CollectionBehavior
+
+    init(color: NSColor, opacity: CGFloat = 1, spaces: NSWindow.CollectionBehavior = []) {
+        self.color = color
+        self.opacity = opacity
+        self.spaces = spaces
+    }
 
     func show(behind id: CGWindowID, duration: TimeInterval) {
         guard panes.isEmpty else { return keep(behind: id) }
         panes = NSScreen.screens.map { screen in
             let pane = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
-            pane.backgroundColor = NSColor(displayP3Red: 0.035, green: 0.05, blue: 0.13, alpha: 1) // the icon's ink
+            pane.backgroundColor = color
             pane.isReleasedWhenClosed = false
             pane.ignoresMouseEvents = true
             pane.animationBehavior = .none
-            pane.collectionBehavior = [.transient, .ignoresCycle]
+            pane.hasShadow = false
+            pane.collectionBehavior = spaces.union([.transient, .ignoresCycle])
             pane.alphaValue = 0
             pane.setFrame(screen.frame, display: false)
             pane.order(.below, relativeTo: Int(id))
             return pane
         }
-        fade(panes, to: 1, duration)
+        fade(panes, to: opacity, duration)
     }
 
     /// Puts it back right behind the window, over anything that has turned up since.
@@ -32,7 +43,7 @@ final class Backdrop {
         fade(leaving, to: 0, duration) { leaving.forEach { $0.close() } }
     }
 
-    /// Fits the stage to the displays after they change.
+    /// Fits it to the displays after they change.
     func rebuild(behind id: CGWindowID) {
         guard !panes.isEmpty else { return }
         panes.forEach { $0.close() }

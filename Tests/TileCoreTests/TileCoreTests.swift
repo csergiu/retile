@@ -98,6 +98,15 @@ final class TileCoreTests: XCTestCase {
         XCTAssertEqual(portrait.centredSquare(share: 0.8), CGRect(x: 0, y: 200, width: 600, height: 600))
     }
 
+    func testFocusStyles() throws {
+        var c = Config(); c.focusHeight = 0.5; XCTAssertFalse(c.dimOtherWindows)
+        XCTAssertEqual(c.focusFrame(in: screen), CGRect(x: 554, y: 279, width: 492, height: 492))
+        c = try JSONDecoder().decode(Config.self, from: Data(#"{"focusStyle":"fullScreen"}"#.utf8))
+        XCTAssertEqual(c.focusFrame(in: screen), layout(1).frames(in: screen, gap: 8)[1])
+        XCTAssertEqual(try JSONDecoder().decode(Config.self, from: readableJSON(c)), c)
+        XCTAssertTrue(message(#"{"focusStyle":"big"}"#) { try JSONDecoder().decode(Config.self, from: $0) }.contains("centered or fullScreen"))
+    }
+
     func testMatchPrefersTitleThenApp() {
         func s(_ b: String, _ t: String) -> SavedWindow { .init(id: 1, bundleID: b, appName: b, title: t, frame: .zero) }
         let m = matchWindows([0: s("web", "Gone"), 1: s("web", "Docs"), 2: s("mail", "Inbox")],

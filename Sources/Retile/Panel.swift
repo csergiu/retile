@@ -14,6 +14,8 @@ final class Model {
     var current: [SavedDisplay] = []
     /// The window that actions apply to.
     var currentWindow: Int?
+    /// Windows from front to back.
+    var stacking: [Int] = []
     /// Where each window would go on retiling, and where the current one would go on restoring, as fractions.
     var retiled: [Int: CGRect] = [:]
     var restored: CGRect?
@@ -35,7 +37,9 @@ struct Panel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if model.allowed { Wall(model: model, pointed: pointed, width: width) }
+            if model.allowed { 
+                Wall(model: model, pointed: pointed, width: width) { id in app.dismissPanel(refocus: false) { app.activate(id) } }
+             }
             VStack(alignment: .leading, spacing: 16) {
                 if let error = model.fileError { mistake(error) }
                 if model.allowed {
@@ -88,19 +92,10 @@ struct Panel: View {
         if inside { pointed = target } else if pointed == target { pointed = nil }
     }
 
-    /// The one key held for Focus, or nil if the shortcut was set to something else in config.json.
-    private var powerKey: Shortcut.Modifier? { shortcuts.focus.modifiers.count == 1 ? shortcuts.focus.modifiers.first : nil }
-
     /// Everything about the app rather than your windows.
     private var appMenu: some View {
         Menu {
-            Toggle("Open at Login", isOn: Binding(get: { model.config.openAtLogin }, set: { app.setOpenAtLogin($0) }))
-            Picker("Power Key for Focus", selection: Binding(get: { powerKey }, set: { if let key = $0 { app.setPowerKey(key) } })) {
-                ForEach(Shortcut.powerKeys, id: \.modifier) { key in
-                    Text("\(key.name) + \(shortcuts.focus.key.uppercased())").tag(Optional(key.modifier))
-                }
-            }
-            .pickerStyle(.menu)
+            Button("Settings…") { app.dismissPanel(refocus: false) { app.showSettings() } }
             Divider()
             Button("Replay Guide") { app.dismissPanel(refocus: false) { app.replayGuide() } }
             Divider()
@@ -115,8 +110,8 @@ struct Panel: View {
         .buttonStyle(SquareButton())
         .menuIndicator(.hidden)
         .fixedSize()
-        .help("Settings")
-        .accessibilityLabel("Settings")
+        .help("More")
+        .accessibilityLabel("More")
     }
 
     private func mistake(_ error: String) -> some View {

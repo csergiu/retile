@@ -8,13 +8,17 @@ public struct Config: Codable, Equatable {
     public var openAtLogin = false
     /// Points between windows and around the edge.
     public var gap: CGFloat = 8
-    /// Size of the Focus square, as a share of the display's height.
+    /// Darkens every window but the one in use.
+    public var dimOtherWindows = false
+    public enum FocusStyle: String, Codable, CaseIterable { case centered, fullScreen }
+    public var focusStyle = FocusStyle.centered
+    /// Size of the centered Focus square, as a share of the display's height.
     public var focusHeight: CGFloat = 1
     public var shortcuts = Shortcuts()
 
     public init() {}
 
-    enum CodingKeys: String, CodingKey, CaseIterable { case tileAutomatically, openAtLogin, gap, focusHeight, shortcuts }
+    enum CodingKeys: String, CodingKey, CaseIterable { case tileAutomatically, openAtLogin, gap, dimOtherWindows, focusStyle, focusHeight, shortcuts }
 
     public init(from decoder: Decoder) throws {
         try decoder.allowOnly(CodingKeys.self)
@@ -22,10 +26,25 @@ public struct Config: Codable, Equatable {
         tileAutomatically = try c.decodeIfPresent(Bool.self, forKey: .tileAutomatically) ?? tileAutomatically
         openAtLogin = try c.decodeIfPresent(Bool.self, forKey: .openAtLogin) ?? openAtLogin
         gap = try c.decodeIfPresent(CGFloat.self, forKey: .gap) ?? gap
+        dimOtherWindows = try c.decodeIfPresent(Bool.self, forKey: .dimOtherWindows) ?? dimOtherWindows
+        if let style = try c.decodeIfPresent(String.self, forKey: .focusStyle) {
+            guard let known = FocusStyle(rawValue: style) else { throw FileError("\"focusStyle\" should be centered or fullScreen.") }
+            focusStyle = known
+        }
         focusHeight = try c.decodeIfPresent(CGFloat.self, forKey: .focusHeight) ?? focusHeight
         shortcuts = try c.decodeIfPresent(Shortcuts.self, forKey: .shortcuts) ?? shortcuts
         guard (0...100).contains(gap) else { throw FileError("\"gap\" should be from 0 to 100 points.") }
         guard (0.2...1).contains(focusHeight) else { throw FileError("\"focusHeight\" should be from 0.2 to 1, where 0.8 is 80% of the display.") }
+    }
+}
+
+public extension Config {
+    /// Where Focus puts a window. Full screen leaves the same gap as a single tile.
+    func focusFrame(in usable: CGRect) -> CGRect {
+        switch focusStyle {
+        case .centered: usable.centredSquare(share: focusHeight, gap: gap)
+        case .fullScreen: usable.insetBy(dx: gap, dy: gap)
+        }
     }
 }
 

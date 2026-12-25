@@ -10,6 +10,9 @@ enum Style {
     static let marigold = Color(red: 1, green: 0.718, blue: 0.149)
     static let ink = Color(red: 0.05, green: 0.09, blue: 0.27)
 
+    /// Behind the focused window.
+    static let stage = Color(.displayP3, red: 0.035, green: 0.05, blue: 0.13)
+
     static let wall = LinearGradient(colors: [cobaltLight, cobaltDark], startPoint: .top, endPoint: .bottom)
 
     /// Shown while Focus is on: one window in the middle of an empty screen.

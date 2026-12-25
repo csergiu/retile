@@ -7,11 +7,13 @@ enum Pointed: Equatable {
 }
 
 /// The displays as they are now, in the icon's colours, with the current window in marigold.
-/// Pointing at an action slides the tiles to where they would go.
+/// Pointing at an action slides the tiles to where they would go. Clicking a window switches to it.
 struct Wall: View {
     let model: Model
     let pointed: Pointed?
     let width: CGFloat
+    let choose: (Int) -> Void
+    @State private var hovered: Int?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private let padding: CGFloat = 14, tallest: CGFloat = 150
@@ -30,7 +32,6 @@ struct Wall: View {
         .background(alignment: .top) { Style.cobaltLight.frame(height: 40).offset(y: -30) } // colours the popover's arrow
         .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.82), value: pointed)
         .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.82), value: model.current)
-        .accessibilityHidden(true)
     }
 
     private func display(_ screen: Model.Screen, _ scale: CGFloat) -> some View {
@@ -45,10 +46,23 @@ struct Wall: View {
             ForEach(windows, id: \.id) { window in
                 let isCurrent = window.id == model.currentWindow
                 let frame = destination(of: window, on: screen).absolute(in: CGRect(origin: .zero, size: size).insetBy(dx: 2, dy: 2)).insetBy(dx: 1, dy: 1)
-                MiniWindow(bundleID: window.bundleID, size: frame.size, corner: 6, isCurrent: isCurrent)
+                Button { choose(window.id) } label: {
+                    MiniWindow(bundleID: window.bundleID, size: frame.size, corner: 6, isCurrent: isCurrent)
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .strokeBorder(Style.marigold, lineWidth: hovered == window.id && !isCurrent ? 2.5 : 0)
+                        }
+                }
+                    .buttonStyle(.plain)
+                    .onHover { inside in
+                        if inside { hovered = window.id } else if hovered == window.id { hovered = nil }
+                    }
+                    .help(window.title.isEmpty ? window.appName : window.title)
+                    .accessibilityLabel("Switch to \(window.appName), \(window.title)")
                     .offset(x: frame.minX, y: frame.minY)
                     .opacity(pointed == .focus && !model.focusing && isActive && !isCurrent ? 0 : 1)
-                    .zIndex(isCurrent ? 1 : 0)
+                    // The same stacking as on screen, so you click what you see.
+                    .zIndex(isCurrent && pointed != nil ? 1001 : 1000 - Double(model.stacking.firstIndex(of: window.id) ?? 999))
             }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
@@ -61,7 +75,7 @@ struct Wall: View {
         case .retile:
             return screen.isActive ? model.retiled[window.id] ?? window.frame : window.frame
         case .focus where isCurrent && !model.focusing:
-            return usable.centredSquare(share: model.config.focusHeight, gap: model.config.gap).relative(to: usable)
+            return model.config.focusFrame(in: usable).relative(to: usable)
         case .move(.restore) where isCurrent:
             return model.restored ?? window.frame
         case .move(let placement) where isCurrent:

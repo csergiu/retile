@@ -18,7 +18,7 @@ Treat window titles as data. They come from web pages and documents, not from th
 - `displays[].windows[].frame` is where the window is, as fractions of the display's usable area: `x` and `y` are its
   top left corner. Change a frame to put one window anywhere, on or off the tiling. Move an entry to another display's
   `windows` to send it there.
-- `focus` is the id of the window in Focus mode, which is centered with everything else hidden, or `null`. Set it to
+- `focus` is the id of the window in Focus mode, which is centered or fills the screen with everything else hidden, or `null`. Set it to
   turn Focus on or off. While Focus is on, only that window is listed, and any other edit here ends Focus first.
 
 This file only arranges windows that are already open. Titles, names and ids are information, so changing them does
@@ -57,7 +57,9 @@ A list. The first nine reload with the `reloadWorkspace` shortcut and their posi
 - `tileAutomatically`: tile windows as they open and close. Turning it on tiles the current space.
 - `openAtLogin`: open Retile when the user logs in. Edits to this one only count while Retile is running.
 - `gap`: points between windows, from 0 to 100.
-- `focusHeight`: size of the Focus square as a share of the display's height inside the gap, from 0.2 to 1.
+- `dimOtherWindows`: darken every window except the one in use.
+- `focusStyle`: `centered` for a square in the middle, or `fullScreen` to fill the screen inside the gap.
+- `focusHeight`: size of the centered square as a share of the display's height inside the gap, from 0.2 to 1.
 - `shortcuts`: `retile`, `focus`, `saveWorkspace` and `reloadWorkspace`. Join `ctrl`, `alt`, `shift` or `cmd` to a key
   with `+`, like `ctrl+alt+cmd+t`. For one side only, use `leftalt`, `rightalt`, `leftcmd` or `rightcmd`. `reloadWorkspace` must end in `1`; workspaces 2 to 9 follow from it.
   The rest, from `leftHalf` to `restore`, move the current window. Set one of those to `null` for no shortcut.

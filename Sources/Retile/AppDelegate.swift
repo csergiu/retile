@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     private let popover = NSPopover()
     private var panelClosed = Date.distantPast
     private var guide: NSWindow?
+    private var settings: NSWindow?
     private var lastApp: NSRunningApplication?
     private var allowed: Bool { model.allowed }
     private var showingAlert = false
@@ -136,7 +137,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     func popoverWillClose(_ notification: Notification) { panelClosed = Date() }
 
     private func restoreFocus() {
-        if guide?.isVisible != true { lastApp?.activate() }
+        if guide?.isVisible != true && settings?.isVisible != true { lastApp?.activate() }
     }
 
     private func refresh() {
@@ -148,6 +149,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     private func showCurrent() {
         model.current = tiler.capture(name: "").displays
         model.currentWindow = tiler.currentWindow.map(Int.init)
+        model.stacking = tiler.stacking
         model.retiled = tiler.retilePreview()
         model.restored = tiler.currentWindow.flatMap(tiler.restorePreview)
         let active = model.current.first { $0.windows.contains { $0.id == model.currentWindow } }?.displayID
@@ -187,14 +189,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in self?.togglePanel() }
     }
 
+    // MARK: Settings
+
+    @objc func showSettings() {
+        syncLoginItem()
+        if settings == nil {
+            let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(model: model, app: self)))
+            window.title = "Retile Settings"
+            window.styleMask = [.titled, .closable]
+            window.isReleasedWhenClosed = false
+            window.delegate = self
+            window.center()
+            settings = window
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        settings?.makeKeyAndOrderFront(nil)
+    }
+
     func windowWillClose(_ notification: Notification) {
+        if notification.object as? NSWindow === settings {
+            settings = nil
+            return
+        }
         Defaults.shared.set(true, forKey: "guideSeen")
         model.demo = nil
         guide?.contentView = nil
         guide = nil
     }
 
-    /// Never shown, but text fields need it for ⌘C, ⌘V and friends.
+    /// Never shown, but it makes ⌘C, ⌘V, ⌘W and friends work.
     private static func editMenu() -> NSMenu {
         let edit = NSMenu(title: "Edit")
         edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
@@ -202,9 +225,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         edit.addItem(withTitle: "Paste", action: #selector(NSText.paste), keyEquivalent: "v")
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll), keyEquivalent: "a")
-        let main = NSMenu(), item = NSMenuItem()
-        item.submenu = edit
-        main.addItem(item)
+        let window = NSMenu(title: "Window")
+        window.addItem(withTitle: "Close", action: #selector(NSWindow.performClose), keyEquivalent: "w")
+        window.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",")
+        let main = NSMenu()
+        for menu in [edit, window] {
+            let item = NSMenuItem()
+            item.submenu = menu
+            main.addItem(item)
+        }
         return main
     }
 
@@ -245,6 +274,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
             $0 = try JSONDecoder().decode(Config.self, from: JSONEncoder().encode($0))
         }
     }
+
+    func setDimming(_ on: Bool) { changeSetting { $0.dimOtherWindows = on } }
+    func setGap(_ gap: CGFloat) { changeSetting { $0.gap = gap } }
+    func setFocusStyle(_ style: Config.FocusStyle) { changeSetting { $0.focusStyle = style } }
+    func setFocusHeight(_ height: CGFloat) { changeSetting { $0.focusHeight = height } }
+    func activate(_ id: Int) { tiler.activate(CGWindowID(id)) }
 
     func setOpenAtLogin(_ on: Bool) {
         changeSetting {

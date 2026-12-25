@@ -26,7 +26,11 @@ final class Backdrop {
         fade(to: 1, duration)
     }
 
+    /// Puts it back right behind the window, over anything that has turned up since.
+    func keep(behind id: CGWindowID) { panes.forEach { $0.order(.below, relativeTo: Int(id)) } }
+
     func hide(duration: TimeInterval) {
+        guard !panes.isEmpty else { return }
         let leaving = panes
         panes = []
         fade(leaving, to: 0, duration) { leaving.forEach { $0.close() } }

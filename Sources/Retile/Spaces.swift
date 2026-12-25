@@ -38,6 +38,7 @@ struct Display {
     /// Area free of the menu bar and Dock, in top-left-origin coordinates like the Accessibility API.
     let usable: CGRect
     let full: CGRect
+    let framesPerSecond: Int
 
     var key: SpaceKey { SpaceKey(display: id, space: space) }
 
@@ -48,7 +49,8 @@ struct Display {
             guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID,
                   let uuid = CGDisplayCreateUUIDFromDisplayID(number)?.takeRetainedValue() else { return nil }
             let id = CFUUIDCreateString(nil, uuid) as String
-            return Display(id: id, space: Spaces.current(onDisplay: id), usable: flip(screen.visibleFrame), full: flip(screen.frame))
+            return Display(id: id, space: Spaces.current(onDisplay: id), usable: flip(screen.visibleFrame), full: flip(screen.frame),
+                           framesPerSecond: screen.maximumFramesPerSecond)
         }
     }
 }

@@ -86,7 +86,7 @@ final class DemoDesktop {
         focusing = true
         for i in panes.indices {
             if panes[i].id == focused {
-                panes[i].frame = Self.area.insetBy(dx: 0, dy: 5).centredSquare(share: 1)
+                panes[i].frame = Self.area.insetBy(dx: Self.area.width / 4, dy: 5)
             } else {
                 panes[i].hidden = true
             }

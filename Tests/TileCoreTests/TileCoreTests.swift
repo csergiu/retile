@@ -91,17 +91,45 @@ final class TileCoreTests: XCTestCase {
         XCTAssertEqual(l, before)
     }
 
-    func testFocusSquareIsCentredAndFits() {
-        XCTAssertEqual(screen.centredSquare(share: 0.8), CGRect(x: 400, y: 125, width: 800, height: 800))
-        XCTAssertEqual(screen.centredSquare(share: 1, gap: 8), CGRect(x: 308, y: 33, width: 984, height: 984)) // as tall as a tile
-        let portrait = CGRect(x: 0, y: 0, width: 600, height: 1000)
-        XCTAssertEqual(portrait.centredSquare(share: 0.8), CGRect(x: 0, y: 200, width: 600, height: 600))
+    /// A display without its menu bar.
+    func display(_ width: CGFloat, _ height: CGFloat, bar: CGFloat = 25) -> CGRect { CGRect(x: 0, y: bar, width: width, height: height - bar) }
+
+    func testAutomaticFocusSizeSuitsTheDisplay() {
+        func percent(_ width: CGFloat, _ height: CGFloat) -> [Int] {
+            let share = Config().focusShares(in: display(width, height))
+            return [Int((share.width * 100).rounded()), Int((share.height * 100).rounded())]
+        }
+        XCTAssertEqual(percent(1470, 956), [90, 95]); XCTAssertEqual(percent(1512, 982), [90, 95]); XCTAssertEqual(percent(1728, 1117), [90, 95])
+        XCTAssertEqual(percent(1920, 1080), [89, 95]); XCTAssertEqual(percent(2560, 1440), [67, 95])
+        XCTAssertEqual(percent(3440, 1440), [50, 95]); XCTAssertEqual(percent(5120, 1440), [33, 95]); XCTAssertEqual(percent(1440, 2560), [90, 95])
+        for size in [(3440.0, 1440.0), (1512, 982), (1440, 2560)] {
+            let usable = display(size.0, size.1), frame = Config().focusFrame(in: usable)
+            XCTAssertTrue(usable.insetBy(dx: 8, dy: 8).contains(frame)); XCTAssertEqual(frame.midX, usable.midX, accuracy: 0.5); XCTAssertEqual(frame.midY, usable.midY, accuracy: 0.5)
+        }
+        XCTAssertEqual(Config().focusFrame(in: display(3440, 1440)).width, 1700)
+    }
+
+    func testFocusSizes() throws {
+        let wide = CGRect(x: 0, y: 31, width: 3440, height: 1409)
+        var c = Config()
+        XCTAssertTrue(c.hasAutomaticFocusSize)
+        c.resizeFocus(width: 0.604)
+        XCTAssertEqual(c.focusWidth, 0.6); XCTAssertNil(c.focusHeight); XCTAssertFalse(c.hasAutomaticFocusSize)
+        c.resizeFocus(height: 1)
+        XCTAssertEqual(c.focusFrame(in: wide), CGRect(x: 693, y: 39, width: 2054, height: 1393))
+        c.resizeFocus(width: 9, height: -3)
+        XCTAssertEqual(c.focusWidth, 1); XCTAssertEqual(c.focusHeight, 0.2)
+
+        let text = String(decoding: try readableJSON(Config()), as: UTF8.self)
+        XCTAssertTrue(text.contains("\"focusWidth\": null") && text.contains("\"focusHeight\": null"), text)
+        XCTAssertEqual(try JSONDecoder().decode(Config.self, from: readableJSON(c)), c)
+        XCTAssertEqual(try JSONDecoder().decode(Config.self, from: readableJSON(Config())), Config())
+        XCTAssertTrue(message(#"{"focusWidth":80}"#) { try JSONDecoder().decode(Config.self, from: $0) }.contains("null for automatic"))
     }
 
     func testFocusStyles() throws {
-        var c = Config(); c.focusHeight = 0.5; XCTAssertFalse(c.dimOtherWindows)
+        var c = Config(); XCTAssertFalse(c.dimOtherWindows)
         XCTAssertTrue(message(#"{"dimAmount":40}"#) { try JSONDecoder().decode(Config.self, from: $0) }.contains("0.05 to 0.95"))
-        XCTAssertEqual(c.focusFrame(in: screen), CGRect(x: 554, y: 279, width: 492, height: 492))
         c = try JSONDecoder().decode(Config.self, from: Data(#"{"focusStyle":"fullScreen"}"#.utf8))
         XCTAssertEqual(c.focusFrame(in: screen), layout(1).frames(in: screen, gap: 8)[1])
         XCTAssertEqual(try JSONDecoder().decode(Config.self, from: readableJSON(c)), c)

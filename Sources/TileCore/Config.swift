@@ -14,13 +14,14 @@ public struct Config: Codable, Equatable {
     public var dimAmount: CGFloat = 0.38
     public enum FocusStyle: String, Codable, CaseIterable { case centered, fullScreen }
     public var focusStyle = FocusStyle.centered
-    /// Size of the centered Focus square, as a share of the display's height.
-    public var focusHeight: CGFloat = 1
+    /// Size of the centered window, as shares of the display inside the gap. Nil is automatic.
+    public var focusWidth: CGFloat?
+    public var focusHeight: CGFloat?
     public var shortcuts = Shortcuts()
 
     public init() {}
 
-    enum CodingKeys: String, CodingKey, CaseIterable { case tileAutomatically, openAtLogin, gap, dimOtherWindows, dimAmount, focusStyle, focusHeight, shortcuts }
+    enum CodingKeys: String, CodingKey, CaseIterable { case tileAutomatically, openAtLogin, gap, dimOtherWindows, dimAmount, focusStyle, focusWidth, focusHeight, shortcuts }
 
     public init(from decoder: Decoder) throws {
         try decoder.allowOnly(CodingKeys.self)
@@ -35,20 +36,57 @@ public struct Config: Codable, Equatable {
             guard let known = FocusStyle(rawValue: style) else { throw FileError("\"focusStyle\" should be centered or fullScreen.") }
             focusStyle = known
         }
-        focusHeight = try c.decodeIfPresent(CGFloat.self, forKey: .focusHeight) ?? focusHeight
+        focusWidth = try c.decodeIfPresent(CGFloat.self, forKey: .focusWidth)
+        focusHeight = try c.decodeIfPresent(CGFloat.self, forKey: .focusHeight)
         shortcuts = try c.decodeIfPresent(Shortcuts.self, forKey: .shortcuts) ?? shortcuts
         guard (0...100).contains(gap) else { throw FileError("\"gap\" should be from 0 to 100 points.") }
-        guard (0.2...1).contains(focusHeight) else { throw FileError("\"focusHeight\" should be from 0.2 to 1, where 0.8 is 80% of the display.") }
+        for (name, share) in [("focusWidth", focusWidth), ("focusHeight", focusHeight)] {
+            if let share, !(0.2...1).contains(share) {
+                throw FileError("\"\(name)\" should be from 0.2 to 1, where 0.8 is 80% of the display, or null for automatic.")
+            }
+        }
+    }
+
+    /// Written out so that an automatic size shows up in the file, as null.
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(tileAutomatically, forKey: .tileAutomatically)
+        try c.encode(openAtLogin, forKey: .openAtLogin)
+        try c.encode(gap, forKey: .gap)
+        try c.encode(dimOtherWindows, forKey: .dimOtherWindows)
+        try c.encode(dimAmount, forKey: .dimAmount)
+        try c.encode(focusStyle, forKey: .focusStyle)
+        try c.encode(focusWidth, forKey: .focusWidth)
+        try c.encode(focusHeight, forKey: .focusHeight)
+        try c.encode(shortcuts, forKey: .shortcuts)
     }
 }
 
 public extension Config {
     /// Where Focus puts a window. Full screen leaves the same gap as a single tile.
     func focusFrame(in usable: CGRect) -> CGRect {
-        switch focusStyle {
-        case .centered: usable.centredSquare(share: focusHeight, gap: gap)
-        case .fullScreen: usable.insetBy(dx: gap, dy: gap)
-        }
+        let area = usable.insetBy(dx: gap, dy: gap)
+        guard focusStyle == .centered else { return area }
+        let share = focusShares(in: usable)
+        return CGRect(x: 0, y: 0, width: (area.width * share.width).rounded(), height: (area.height * share.height).rounded()).centred(in: usable)
+    }
+
+    /// The width and height of a centered window, as shares of the display inside the gap.
+    ///
+    /// Automatic aims for a comfortable width rather than a fixed share: room for a sidebar and content without turning
+    /// your head, which is half of an ultrawide but most of a laptop. The rest stays dark, so it still looks like Focus.
+    func focusShares(in usable: CGRect) -> CGSize {
+        let comfortable = 1700 / max(usable.width - 2 * gap, 1)
+        return CGSize(width: focusWidth ?? min(comfortable, 0.9), height: focusHeight ?? 0.95)
+    }
+
+    var hasAutomaticFocusSize: Bool { focusWidth == nil && focusHeight == nil }
+
+    /// Takes a size being dragged, in whole percents from 20 to 100. A side that isn't given stays as it is.
+    mutating func resizeFocus(width: CGFloat? = nil, height: CGFloat? = nil) {
+        func tidy(_ share: CGFloat) -> CGFloat { (min(max(share, 0.2), 1) * 100).rounded() / 100 }
+        if let width { focusWidth = tidy(width) }
+        if let height { focusHeight = tidy(height) }
     }
 }
 

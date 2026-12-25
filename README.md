@@ -7,7 +7,8 @@ A menu bar tiling window manager for macOS 14 and later.
 - **Retile Active Space** (`⌃⌥⌘T`) puts every window back in a tile. Drag a window onto another tile first and they swap.
 - **Window actions.** Rectangle's halves, corners, thirds, maximize, resize, center and restore, with its shortcuts. They
   move the current window without touching its tile, so retiling brings it back.
-- **Focus** (right `⌘F`) centers the current window in a square as tall as the screen allows, on a dark background, and hides the rest. It can fill the screen instead. Press it again to put everything back. Settings has both options, and a choice of key.
+- **Focus** (right `⌘F`) centers the current window on a dark background and hides the rest. Its size suits the display it is on, unless you pick
+  your own or have it fill the screen. Press it again to put everything back. Settings has both options, and a choice of key.
   The animation shows the real window if you allow Screen Recording there, or its app icon if you don't.
 - **Dimming.** Optionally darkens every window except the one you're using, by as much as you like.
 - **Workspaces.** `⌃⌥⌘S` saves the windows on the current space. `⌃⌥⌘1`–`9` reload them, opening apps that aren't running.
@@ -32,7 +33,8 @@ that identifier would share it, so sign with a Developer ID before distributing.
     ./scripts/build.sh debug
     RETILE_ONLY=local.retile-fixture RETILE_DATA=/tmp/retile build/Retile.app/Contents/MacOS/Retile
 
-Debug builds also accept `RETILE_DEFAULTS` (a separate settings domain), `RETILE_DARK=1`, and `RETILE_ACCESS_FILE`
+Debug builds also accept `RETILE_DEFAULTS` (a separate settings domain), `RETILE_DARK=1`, `RETILE_SCREEN=1512x982`
+(draws Settings for another display), and `RETILE_ACCESS_FILE`
 (acts as if access is off until that file exists). `RETILE_ONLY` limits a debug build to apps whose bundle ID starts with it, such as the test windows in `build/Fixture.app`. Commands are listed in
 `Sources/Fixture/main.swift`.
 

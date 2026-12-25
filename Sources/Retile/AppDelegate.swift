@@ -211,9 +211,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
             window.center()
             settings = window
         }
+        updateSettingsScreen()
         NSApp.activate(ignoringOtherApps: true)
         settings?.makeKeyAndOrderFront(nil)
     }
+
+    /// The Focus size control draws the display it is on.
+    private func updateSettingsScreen() {
+        if let screen = settings?.screen ?? .main { model.settingsScreen = ScreenShape(screen) }
+        #if DEBUG
+        // Pretends to be another display, such as 1512x982.
+        if let size = ProcessInfo.processInfo.environment["RETILE_SCREEN"]?.split(separator: "x").compactMap({ Double($0) }), size.count == 2 {
+            model.settingsScreen.size = CGSize(width: size[0], height: size[1])
+            model.settingsScreen.usable = CGRect(x: 0, y: 33, width: size[0], height: size[1] - 33)
+        }
+        #endif
+    }
+
+    func windowDidChangeScreen(_ notification: Notification) { updateSettingsScreen() }
+    func applicationDidChangeScreenParameters(_ notification: Notification) { updateSettingsScreen() }
 
     func windowWillClose(_ notification: Notification) {
         if notification.object as? NSWindow === settings {
@@ -289,7 +305,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     func previewDimming(_ amount: CGFloat) { tiler.previewDimming(amount) }
     func setGap(_ gap: CGFloat) { changeSetting { $0.gap = gap } }
     func setFocusStyle(_ style: Config.FocusStyle) { changeSetting { $0.focusStyle = style } }
-    func setFocusHeight(_ height: CGFloat) { changeSetting { $0.focusHeight = height } }
+    func setFocusSize(width: CGFloat?, height: CGFloat?) {
+        changeSetting { $0.focusWidth = width; $0.focusHeight = height }
+    }
     func activate(_ id: Int) { tiler.activate(CGWindowID(id)) }
 
     func setOpenAtLogin(_ on: Bool) {

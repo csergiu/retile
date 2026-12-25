@@ -7,7 +7,7 @@ struct SettingsView: View {
     unowned let app: AppDelegate
     /// Values being dragged, saved when you let go.
     @State private var gap: Double?
-    @State private var height: Double?
+    @State private var size: Config?
     @State private var dim: Double?
 
     private var focus: Shortcut { model.config.shortcuts.focus }
@@ -17,21 +17,16 @@ struct SettingsView: View {
             Section("Focus") {
                 HStack(spacing: 14) {
                     ForEach(Config.FocusStyle.allCases, id: \.self) { style in
-                        StyleChoice(style: style, height: shownHeight, isChosen: model.config.focusStyle == style) { app.setFocusStyle(style) }
+                        StyleChoice(style: style, config: shownSize, screen: model.settingsScreen, isChosen: model.config.focusStyle == style) { app.setFocusStyle(style) }
+                            .frame(maxWidth: .infinity)
                     }
                 }
                 .padding(.vertical, 4)
 
                 if model.config.focusStyle == .centered {
-                    LabeledContent("Size") {
-                        value("\(Int((shownHeight * 100).rounded()))%") {
-                            Slider(value: Binding(get: { shownHeight }, set: { height = $0 }), in: 0.4...1) { editing in
-                                guard !editing, let new = height else { return }
-                                app.setFocusHeight((new * 100).rounded() / 100)
-                                height = nil
-                            }
-                            .accessibilityLabel("Focus size")
-                        }
+                    FocusSizer(config: shownSize, screen: model.settingsScreen) { size = $0 } commit: { new in
+                        app.setFocusSize(width: new.focusWidth, height: new.focusHeight)
+                        size = nil
                     }
                 }
                 if !model.canShowWindows {
@@ -94,7 +89,7 @@ struct SettingsView: View {
     }
 
     private var shownDim: Double { dim ?? model.config.dimAmount }
-    private var shownHeight: Double { height ?? model.config.focusHeight }
+    private var shownSize: Config { size ?? model.config }
 
     /// The one key held for Focus, or nil if the shortcut was set to something else in config.json.
     private var powerKey: Shortcut.Modifier? {
@@ -109,36 +104,25 @@ struct SettingsView: View {
     }
 }
 
-/// A picture of each way Focus can look, on its dark stage.
+/// A picture of each way Focus can look on this display.
 private struct StyleChoice: View {
     let style: Config.FocusStyle
-    let height: CGFloat
+    let config: Config
+    let screen: ScreenShape
     let isChosen: Bool
     let choose: () -> Void
 
-    private static let screen = CGRect(x: 0, y: 0, width: 190, height: 96)
-
     var body: some View {
-        var config = Config()
+        var config = config
         config.focusStyle = style
-        config.focusHeight = height
-        config.gap = 6
-        let window = config.focusFrame(in: Self.screen)
         return Button(action: choose) {
             VStack(spacing: 8) {
-                ZStack {
-                    Rectangle().fill(Style.stage)
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(Style.marigold)
-                        .frame(width: window.width, height: window.height)
-                }
-                .frame(width: Self.screen.width, height: Self.screen.height)
-                .clipShape(.rect(cornerRadius: 9, style: .continuous))
-                .padding(3)
-                .overlay {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(isChosen ? Style.cobaltLight : .clear, lineWidth: 2.5)
-                }
+                ScreenPicture(screen: screen, config: config, fitting: CGSize(width: 190, height: 110), smallestGap: 4)
+                    .padding(3)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .strokeBorder(isChosen ? Style.cobaltLight : .clear, lineWidth: 2.5)
+                    }
                 Text(style == .centered ? "Centered" : "Full screen").fontWeight(isChosen ? .semibold : .regular)
             }
             .contentShape(.rect)

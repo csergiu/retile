@@ -59,8 +59,9 @@ A list. The first nine reload with the `reloadWorkspace` shortcut and their posi
 - `gap`: points between windows, from 0 to 100.
 - `dimOtherWindows`: darken every window except the one in use.
 - `dimAmount`: how dark those windows get, from 0.05 to 0.95.
-- `focusStyle`: `centered` for a square in the middle, or `fullScreen` to fill the screen inside the gap.
-- `focusHeight`: size of the centered square as a share of the display's height inside the gap, from 0.2 to 1.
+- `focusStyle`: `centered` for a window in the middle, or `fullScreen` to fill the screen inside the gap.
+- `focusWidth` and `focusHeight`: size of the centered window as shares of the display inside the gap, from 0.2 to 1.
+  `null` is automatic: about 1700 points wide but at most 90% of the display, and 95% tall.
 - `shortcuts`: `retile`, `focus`, `saveWorkspace` and `reloadWorkspace`. Join `ctrl`, `alt`, `shift` or `cmd` to a key
   with `+`, like `ctrl+alt+cmd+t`. For one side only, use `leftalt`, `rightalt`, `leftcmd` or `rightcmd`. `reloadWorkspace` must end in `1`; workspaces 2 to 9 follow from it.
   The rest, from `leftHalf` to `restore`, move the current window. Set one of those to `null` for no shortcut.

@@ -1,0 +1,144 @@
+import AppKit
+import ApplicationServices
+
+// Links an accessibility element to its window number. Private, but long-stable and used by most window managers.
+@_silgen_name("_AXUIElementGetWindow")
+private func _AXUIElementGetWindow(_ element: AXUIElement, _ id: UnsafeMutablePointer<CGWindowID>) -> AXError
+
+struct Window {
+    let id: CGWindowID
+    let pid: pid_t
+    let element: AXUIElement
+    let bundleID: String
+    let appName: String
+    let title: String
+    let frame: CGRect
+}
+
+extension AXUIElement {
+    static func app(_ pid: pid_t) -> AXUIElement {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.5) // a hung app must not hang us
+        return app
+    }
+
+    func value<T>(_ attribute: String, as type: T.Type = T.self) -> T? {
+        var raw: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(self, attribute as CFString, &raw) == .success else { return nil }
+        return raw as? T
+    }
+
+    func set(_ attribute: String, _ value: CFTypeRef) {
+        AXUIElementSetAttributeValue(self, attribute as CFString, value)
+    }
+
+    func canSet(_ attribute: String) -> Bool {
+        var settable: DarwinBoolean = false
+        return AXUIElementIsAttributeSettable(self, attribute as CFString, &settable) == .success && settable.boolValue
+    }
+
+    var windowID: CGWindowID? {
+        var id: CGWindowID = 0
+        return _AXUIElementGetWindow(self, &id) == .success && id != 0 ? id : nil
+    }
+
+    var frame: CGRect? {
+        guard let p: AXValue = value(kAXPositionAttribute), let s: AXValue = value(kAXSizeAttribute) else { return nil }
+        var origin = CGPoint.zero, size = CGSize.zero
+        guard AXValueGetValue(p, .cgPoint, &origin), AXValueGetValue(s, .cgSize, &size) else { return nil }
+        return CGRect(origin: origin, size: size)
+    }
+
+    func setOrigin(_ origin: CGPoint) {
+        var origin = origin
+        set(kAXPositionAttribute, AXValueCreate(.cgPoint, &origin)!)
+    }
+
+    func setSize(_ size: CGSize) {
+        var size = size
+        set(kAXSizeAttribute, AXValueCreate(.cgSize, &size)!)
+    }
+}
+
+enum WindowSystem {
+    struct Snapshot {
+        var windows: [Window] = []
+        /// On-screen windows of apps that did not answer. They still exist, so keep their tiles.
+        var unanswered: Set<CGWindowID> = []
+    }
+
+    #if DEBUG
+    /// Limits the app to one bundle ID so it can be tried without touching real windows.
+    static let only = ProcessInfo.processInfo.environment["RETILE_ONLY"]
+    #endif
+
+    static func manages(_ app: NSRunningApplication) -> Bool {
+        #if DEBUG
+        if let only, app.bundleIdentifier != only { return false }
+        #endif
+        return app.activationPolicy == .regular && app.processIdentifier != getpid() && !app.isTerminated
+    }
+
+    /// Resizable, standard windows visible right now.
+    static func snapshot() -> Snapshot {
+        var onScreen: [pid_t: Set<CGWindowID>] = [:]
+        for info in windowList(.optionOnScreenOnly) { onScreen[info.pid, default: []].insert(info.id) }
+
+        var result = Snapshot()
+        for (pid, ids) in onScreen {
+            guard let app = NSRunningApplication(processIdentifier: pid), manages(app) else { continue }
+            guard let elements: [AXUIElement] = AXUIElement.app(pid).value(kAXWindowsAttribute) else {
+                result.unanswered.formUnion(ids)
+                continue
+            }
+            for element in elements {
+                guard let id = element.windowID, ids.contains(id),
+                      element.value(kAXSubroleAttribute) == kAXStandardWindowSubrole,
+                      element.value(kAXMinimizedAttribute) != true,
+                      element.value("AXFullScreen") != true,
+                      element.canSet(kAXSizeAttribute), element.canSet(kAXPositionAttribute),
+                      let frame = element.frame else { continue }
+                result.windows.append(Window(
+                    id: id, pid: pid, element: element, bundleID: app.bundleIdentifier ?? "",
+                    appName: app.localizedName ?? "", title: element.value(kAXTitleAttribute) ?? "", frame: frame))
+            }
+        }
+        // Left to right, then top to bottom, so a first layout follows what is on screen.
+        result.windows.sort { ($0.frame.minX, $0.frame.minY, $0.id) < ($1.frame.minX, $1.frame.minY, $1.id) }
+        return result
+    }
+
+    /// Normal-level windows. Pass `.optionAll` to include other Spaces.
+    static func windowList(_ option: CGWindowListOption) -> [(id: CGWindowID, pid: pid_t)] {
+        let list = CGWindowListCopyWindowInfo([option, .excludeDesktopElements], kCGNullWindowID) as? [[CFString: Any]] ?? []
+        return list.compactMap { info in
+            guard info[kCGWindowLayer] as? Int == 0, (info[kCGWindowAlpha] as? Double ?? 1) > 0,
+                  let id = info[kCGWindowNumber] as? CGWindowID, let pid = info[kCGWindowOwnerPID] as? pid_t else { return nil }
+            return (id, pid)
+        }
+    }
+
+    static func focusedWindow() -> AXUIElement? {
+        guard let app = NSWorkspace.shared.frontmostApplication, manages(app) else { return nil }
+        return AXUIElement.app(app.processIdentifier).value(kAXFocusedWindowAttribute)
+    }
+
+    static func setFrame(_ frame: CGRect, of window: Window, within bounds: CGRect) {
+        // Some apps animate or ignore resizes while this is on.
+        let app = AXUIElement.app(window.pid), enhanced = "AXEnhancedUserInterface"
+        let wasEnhanced = app.value(enhanced) == true
+        if wasEnhanced { app.set(enhanced, kCFBooleanFalse) }
+        defer { if wasEnhanced { app.set(enhanced, kCFBooleanTrue) } }
+
+        // Size, move, size: macOS clips a resize to the display the window is on.
+        window.element.setSize(frame.size)
+        window.element.setOrigin(frame.origin)
+        window.element.setSize(frame.size)
+
+        // A window with a minimum size can come out larger than its tile. Keep it on screen.
+        if let actual = window.element.frame, actual.maxX > bounds.maxX + 1 || actual.maxY > bounds.maxY + 1 {
+            window.element.setOrigin(CGPoint(x: max(bounds.minX, min(actual.minX, bounds.maxX - actual.width)),
+                                             y: max(bounds.minY, min(actual.minY, bounds.maxY - actual.height))))
+        }
+    }
+}

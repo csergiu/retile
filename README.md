@@ -1,0 +1,36 @@
+# Retile
+
+A menu bar tiling window manager for macOS 14 and later.
+
+- **Automatic tiling.** A new window splits the tile of the window you were using. Closing one gives its space back.
+- **Free windows.** Windows are resized to fit, never held in place. Move or resize one and it stays there until its own tile changes or you retile.
+- **Retile Active Space** (`⌃⌥⌘T`) puts every window back in a tile. Drag a window onto another tile first and they swap.
+- **Workspaces.** `⌃⌥⌘S` saves the windows on the current space. `⌃⌥⌘1`–`9` reload them, opening apps that aren't running.
+
+## Build
+
+    ./scripts/build.sh          # build/Retile.app
+    ditto build/Retile.app /Applications/Retile.app
+    swift test                  # layout and workspace logic
+
+A short guide opens on first launch and asks for Accessibility access. Workspaces are saved in
+`~/Library/Application Support/Retile/workspaces.json`.
+
+Local builds are ad-hoc signed with a fixed identifier so the permission survives rebuilds. Any app claiming
+that identifier would share it, so sign with a Developer ID before distributing.
+
+## Trying changes safely
+
+    ./scripts/build.sh debug
+    RETILE_ONLY=local.retile-fixture RETILE_DATA=/tmp/retile build/Retile.app/Contents/MacOS/Retile
+
+Debug builds also accept `RETILE_DEFAULTS` (a separate settings domain), `RETILE_DARK=1`, and `RETILE_ACCESS_FILE`
+(acts as if access is off until that file exists). `RETILE_ONLY` limits a debug build to the test windows in `build/Fixture.app`. Commands are listed in
+`Sources/Fixture/main.swift`.
+
+## Code
+
+- `Sources/TileCore`: the BSP tree, window reconciliation and workspace matching. Pure and tested.
+- `Sources/Retile`: `Tiler` decides what moves, `WindowSystem` moves it, `Panel` and `Guide` are
+  the interface, and `AppDelegate` connects them.
+- `Resources/AppIcon.icon`: the app icon. Opens in Icon Composer.

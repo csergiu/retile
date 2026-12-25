@@ -1,0 +1,299 @@
+import AppKit
+import Carbon.HIToolbox
+import SwiftUI
+import TileCore
+
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPopoverDelegate {
+    private let tiler = Tiler()
+    private let hotKeys = HotKeys()
+    private var store: WorkspaceStore!
+    private var statusItem: NSStatusItem!
+    private let model = Model()
+    private let popover = NSPopover()
+    private var panelClosed = Date.distantPast
+    private var guide: NSWindow?
+    private var lastApp: NSRunningApplication?
+    private var allowed: Bool { model.allowed }
+    private var showingAlert = false
+    private var askedForAccess = false
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        do {
+            store = try WorkspaceStore()
+        } catch {
+            alert("Couldn’t read your saved workspaces", error.localizedDescription)
+            return NSApp.terminate(nil)
+        }
+
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["RETILE_DARK"] != nil { NSApp.appearance = NSAppearance(named: .darkAqua) }
+        #endif
+        NSApp.mainMenu = Self.editMenu()
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        statusItem.button?.image = Style.menuBarIcon
+        statusItem.button?.target = self
+        statusItem.button?.action = #selector(togglePanel)
+        popover.behavior = .transient
+        popover.delegate = self
+
+        lastApp = NSWorkspace.shared.frontmostApplication
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            if let app, app != .current { self?.lastApp = app }
+        }
+
+        tiler.onIncompleteReload = { [weak self] name, apps in
+            self?.alert("Some windows in “\(name)” weren’t reloaded",
+                        "No window was available on this space for \(apps.formatted()). It may be on another space, or no longer installed.")
+        }
+        waitForAccess()
+        if !Defaults.shared.bool(forKey: "guideSeen") { showGuide() }
+    }
+
+    private func waitForAccess() {
+        if hasAccess {
+            model.allowed = true
+            tiler.start()
+            registerHotKeys()
+            if askedForAccess, guide != nil { showGuide() } // back from System Settings
+        } else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.waitForAccess() }
+        }
+    }
+
+    private var hasAccess: Bool {
+        #if DEBUG
+        // Shows the no-permission state until this file exists.
+        if let file = ProcessInfo.processInfo.environment["RETILE_ACCESS_FILE"], !FileManager.default.fileExists(atPath: file) { return false }
+        #endif
+        return AXIsProcessTrusted()
+    }
+
+    func askForAccess() {
+        askedForAccess = true
+        // The prompt adds Retile to the list in System Settings, so there is a switch to turn on.
+        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        AXIsProcessTrustedWithOptions(options)
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+    }
+
+    private func registerHotKeys() {
+        var shortcuts: [(key: Int, action: () -> Void)] = [
+            (kVK_ANSI_T, { [weak self] in self?.retile() }),
+            (kVK_ANSI_S, { [weak self] in self?.saveWorkspace() }),
+        ]
+        for (key, workspace) in zip(HotKeys.digits, store.workspaces) {
+            shortcuts.append((key, { [weak self] in self?.tiler.reload(workspace) }))
+        }
+        hotKeys.set(shortcuts)
+    }
+
+    // MARK: Panel
+
+    @objc private func togglePanel() {
+        // Clicking the icon while the panel is open closes it before this runs. Don't open it again.
+        if popover.isShown || Date().timeIntervalSince(panelClosed) < 0.25 { return popover.close() }
+        refresh()
+        // A new view each time, so the panel is measured for what it shows now.
+        let host = NSHostingController(rootView: Panel(model: model, app: self))
+        host.sizingOptions = .preferredContentSize
+        popover.contentViewController = host
+        popover.appearance = NSApp.effectiveAppearance // otherwise it copies the menu bar, which follows the wallpaper
+        guard let button = statusItem.button else { return }
+        NSApp.activate(ignoringOtherApps: true) // so a click elsewhere closes it
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        popover.contentViewController?.view.window?.makeKey()
+    }
+
+    /// Closes the panel, hands focus back to the app you were in, then runs `action`.
+    func dismissPanel(refocus: Bool = true, then action: @escaping () -> Void) {
+        popover.close()
+        if refocus { restoreFocus() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1, execute: action)
+    }
+
+    func popoverWillClose(_ notification: Notification) { panelClosed = Date() }
+
+    private func restoreFocus() {
+        if guide?.isVisible != true { lastApp?.activate() }
+    }
+
+    private func refresh() {
+        model.automatic = tiler.automatic
+        model.workspaces = store.workspaces
+        model.current = allowed ? tiler.capture(name: "").displays : []
+    }
+
+    // MARK: Guide
+
+    func showGuide() {
+        if guide == nil {
+            let window = NSWindow(contentRect: NSRect(origin: .zero, size: Guide.size),
+                                  styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
+            window.title = "Welcome to Retile"
+            window.titleVisibility = .hidden
+            window.titlebarAppearsTransparent = true
+            window.isReleasedWhenClosed = false
+            let content = NSHostingView(rootView: Guide(model: model, app: self))
+            content.safeAreaRegions = [] // the stage runs under the title bar
+            window.contentView = content
+            window.delegate = self
+            window.center()
+            guide = window
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        guide?.makeKeyAndOrderFront(nil)
+    }
+
+    /// Ends the guide by opening the panel, to show where Retile lives.
+    func finishGuide() {
+        guide?.close()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in self?.togglePanel() }
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        Defaults.shared.set(true, forKey: "guideSeen")
+        model.retileDemo = nil
+        guide?.contentView = nil
+        guide = nil
+    }
+
+    /// Never shown, but text fields need it for ⌘C, ⌘V and friends.
+    private static func editMenu() -> NSMenu {
+        let edit = NSMenu(title: "Edit")
+        edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut), keyEquivalent: "x")
+        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste), keyEquivalent: "v")
+        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll), keyEquivalent: "a")
+        let main = NSMenu(), item = NSMenuItem()
+        item.submenu = edit
+        main.addItem(item)
+        return main
+    }
+
+    // MARK: Actions
+
+    func retile() {
+        if let demo = model.retileDemo, guide?.isKeyWindow == true { return demo() }
+        if !tiler.retile() { NSSound.beep() } // full-screen Spaces have nothing to tile
+    }
+
+    func setAutomatic(_ on: Bool) {
+        tiler.automatic = on
+        model.automatic = on
+        if on { model.current = tiler.capture(name: "").displays }
+    }
+
+    func reload(_ workspace: Workspace) { tiler.reload(workspace) }
+
+    func saveWorkspace() {
+        guard !showingAlert else { return }
+        var workspace = tiler.capture(name: "") // before the dialog takes focus
+        guard !workspace.displays.isEmpty else {
+            return alert("There are no windows to save", "Open the windows you want in this workspace, then save again.")
+        }
+        guard let name = askForName(title: "Save Workspace", button: "Save", current: "", picture: workspace.displays) else { return }
+        workspace.name = name
+        if let existing = store.named(name) {
+            guard confirm("Replace “\(existing.name)”?", "Its saved layout will be replaced with the current one.", button: "Replace") else { return }
+            workspace.id = existing.id
+        }
+        commit { try self.store.save(workspace) }
+    }
+
+    func replace(_ workspace: Workspace) {
+        var new = tiler.capture(name: workspace.name)
+        guard !new.displays.isEmpty else {
+            return alert("There are no windows to save", "“\(workspace.name)” hasn’t changed.")
+        }
+        new.id = workspace.id
+        commit { try self.store.save(new) }
+    }
+
+    func rename(_ workspace: Workspace) {
+        guard let name = askForName(title: "Rename Workspace", button: "Rename", current: workspace.name, picture: workspace.displays) else { return }
+        if let other = store.named(name), other.id != workspace.id {
+            return alert("“\(other.name)” already exists", "Choose a different name.")
+        }
+        var renamed = workspace
+        renamed.name = name
+        commit { try self.store.save(renamed) }
+    }
+
+    func delete(_ workspace: Workspace) {
+        guard confirm("Delete “\(workspace.name)”?", "Your windows stay as they are. You can’t undo this.", button: "Delete") else { return }
+        commit { try self.store.delete(workspace) }
+    }
+
+    private func commit(_ change: () throws -> Void) {
+        do { try change() } catch { alert("Couldn’t save your workspaces", error.localizedDescription) }
+        registerHotKeys()
+    }
+
+    // MARK: Dialogs
+
+    private func run(_ alert: NSAlert) -> Bool {
+        guard !showingAlert else { return false }
+        showingAlert = true
+        defer { showingAlert = false }
+        NSApp.activate(ignoringOtherApps: true)
+        let accepted = alert.runModal() == .alertFirstButtonReturn
+        alert.window.orderOut(nil)
+        restoreFocus()
+        return accepted
+    }
+
+    private func alert(_ title: String, _ detail: String) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = detail
+        _ = run(alert)
+    }
+
+    private func confirm(_ title: String, _ detail: String, button: String) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = detail
+        alert.addButton(withTitle: button).hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancel")
+        return run(alert)
+    }
+
+    private func askForName(title: String, button: String, current: String, picture: [SavedDisplay]) -> String? {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.addButton(withTitle: button)
+        alert.addButton(withTitle: "Cancel")
+        let field = NameField(string: current, button: alert.buttons[0])
+        let image = NSHostingView(rootView: LayoutPicture(displays: picture, height: 130, maxWidth: 230))
+        image.frame.size = image.fittingSize
+        let stack = NSStackView(views: [image, field])
+        stack.orientation = .vertical
+        stack.spacing = 12
+        field.widthAnchor.constraint(equalToConstant: 230).isActive = true
+        stack.frame.size = NSSize(width: 230, height: image.fittingSize.height + 12 + 24)
+        alert.accessoryView = stack
+        alert.window.initialFirstResponder = field
+        return run(alert) ? field.name : nil
+    }
+}
+
+/// Keeps the dialog's main button off until there is a name.
+private final class NameField: NSTextField, NSTextFieldDelegate {
+    private weak var button: NSButton?
+    var name: String { stringValue.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    convenience init(string: String, button: NSButton) {
+        self.init(frame: NSRect(x: 0, y: 0, width: 230, height: 24))
+        self.button = button
+        stringValue = string
+        placeholderString = "Name"
+        setAccessibilityLabel("Name")
+        delegate = self
+        button.isEnabled = !name.isEmpty
+    }
+
+    func controlTextDidChange(_ notification: Notification) { button?.isEnabled = !name.isEmpty }
+}

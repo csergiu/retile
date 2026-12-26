@@ -7,7 +7,7 @@ A menu bar tiling window manager for macOS 14 and later.
 - **Retile Active Space** (`⌃⌥⌘T`) puts every window back in a tile. Drag a window onto another tile first and they swap.
 - **Window actions.** Rectangle's halves, corners, thirds, maximize, resize, center and restore, with its shortcuts. They
   move the current window without touching its tile, so retiling brings it back.
-- **Focus** (right `⌘F`) centers the current window on a dark background and hides the rest. Its size suits the display it is on, unless you pick
+- **Focus** (right `⌘F`) centers the current window on a black background and hides the rest. Its size suits the display it is on, unless you pick
   your own or have it fill the screen. Press it again to put everything back. Settings has both options, and a choice of key.
   The animation shows the real window if you allow Screen Recording there, or its app icon if you don't.
 - **Dimming.** Optionally darkens every window except the one you're using, by as much as you like.

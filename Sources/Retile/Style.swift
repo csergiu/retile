@@ -11,7 +11,7 @@ enum Style {
     static let ink = Color(red: 0.05, green: 0.09, blue: 0.27)
 
     /// Behind the focused window.
-    static let stage = Color(.displayP3, red: 0.035, green: 0.05, blue: 0.13)
+    static let stage = Color.black
 
     // The panel's previews go dark with the system. The guide and icon keep their colours.
     static let deskTop = adapting(light: cobaltLight, dark: Color(.displayP3, red: 0.10, green: 0.13, blue: 0.25))

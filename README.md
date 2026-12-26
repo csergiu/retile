@@ -11,7 +11,8 @@ A menu bar tiling window manager for macOS 14 and later.
   your own or have it fill the screen. Press it again to put everything back. Settings has both options, and a choice of key.
   The animation shows the real window if you allow Screen Recording there, or its app icon if you don't.
 - **Dimming.** Optionally darkens every window except the one you're using, by as much as you like.
-- **Workspaces.** `⌃⌥⌘S` saves the windows on the current space. `⌃⌥⌘1`–`9` reload them, opening apps that aren't running.
+- **Workspaces.** `⌃⌥⌘S` saves the windows on the current space. `⌃⌥⌘1`–`9` reload them, opening
+  the apps and windows that are missing from the space you're on.
 - **Editable by agents.** Windows, workspaces and settings are plain files in `~/.config/retile`, applied as soon as
   they are saved. Retile writes an `AGENTS.md` there that explains them, and `error.txt` when an edit has a mistake.
 - **Panel.** The menu bar panel shows your windows in miniature. Point at an action to preview it, or click a window to

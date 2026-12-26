@@ -48,9 +48,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
             if let app, app != .current { self?.lastApp = app }
         }
 
-        tiler.onIncompleteReload = { [weak self] name, apps in
-            self?.alert("Some windows in “\(name)” weren’t reloaded",
-                        "No window was available on this space for \(apps.formatted()). It may be on another space, or no longer installed.")
+        tiler.onIncompleteReload = { [weak self] name, reasons in
+            self?.alert("Some windows in “\(name)” weren’t reloaded", reasons.joined(separator: "\n"))
         }
         tiler.onFocusChange = { [weak self] in
             guard let self else { return }

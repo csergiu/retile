@@ -1,5 +1,5 @@
 // Plain test windows, driven by commands on stdin:
-//   open <title> | tab <title> <new> | close <title> | min <title> | unmin <title> | focus <title> | move <title> x y w h | list | keys (typed since last asked) | slow <ms> | quit
+//   open <title> | tab <title> <new> | close <title> | min <title> | unmin <title> | focus <title> | move <title> x y w h | space <title> <id> | list | keys (typed since last asked) | slow <ms> | quit
 import AppKit
 
 final class Fixture: NSObject, NSApplicationDelegate, NSWindowDelegate {
@@ -8,11 +8,27 @@ final class Fixture: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var slow = 0.0
 
     func applicationDidFinishLaunching(_ n: Notification) {
-        for title in (ProcessInfo.processInfo.environment["FIXTURE_WINDOWS"] ?? "Launch").split(separator: ",") { open(String(title)) }
+        // `defaults write local.retile-fixture windows ""` starts it empty, and `menu -bool NO` leaves out New Window.
+        let defaults = UserDefaults.standard
+        let titles = ProcessInfo.processInfo.environment["FIXTURE_WINDOWS"] ?? defaults.string(forKey: "windows") ?? "Launch"
+        for title in titles.split(separator: ",") { open(String(title)) }
+        if defaults.object(forKey: "menu") as? Bool ?? true {
+            let bar = NSMenu(), file = NSMenu(title: "File")
+            file.addItem(withTitle: "New Window", action: #selector(newWindow), keyEquivalent: "").target = self
+            for menu in [NSMenu(title: "Fixture"), file] { let item = NSMenuItem(); item.submenu = menu; bar.addItem(item) }
+            NSApp.mainMenu = bar
+        }
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { self.keys.append($0.charactersIgnoringModifiers ?? ""); return nil }
         Thread.detachNewThread {
             while let line = readLine() { DispatchQueue.main.sync { self.run(line.split(separator: " ").map(String.init)) } }
         }
+    }
+
+    @objc func newWindow() { open("New\(windows.count)") }
+
+    func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if windows.isEmpty { open("Reopened") }
+        return false
     }
 
     func open(_ title: String) {
@@ -54,6 +70,12 @@ final class Fixture: NSObject, NSApplicationDelegate, NSWindowDelegate {
         case "move":
             let v = c[2...5].map { Double($0)! }, top = NSScreen.screens[0].frame.maxY
             w?.setFrame(NSRect(x: v[0], y: top - v[1] - v[3], width: v[2], height: v[3]), display: true)
+        case "space": // space <title> <id>: sends its own window to another Space
+            typealias Move = @convention(c) (Int32, CFArray, UInt64) -> Void
+            typealias Connection = @convention(c) () -> Int32
+            let library = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_NOW)
+            let connection = unsafeBitCast(dlsym(library, "SLSMainConnectionID"), to: Connection.self)()
+            unsafeBitCast(dlsym(library, "SLSMoveWindowsToManagedSpace"), to: Move.self)(connection, [w!.windowNumber] as CFArray, UInt64(c[2])!)
         case "list":
             let top = NSScreen.screens[0].frame.maxY
             for (t, w) in windows.sorted(by: { $0.key < $1.key }) {

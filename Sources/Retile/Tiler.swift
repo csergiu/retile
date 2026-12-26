@@ -17,7 +17,10 @@ final class Tiler {
         /// Saved display index → the Space it is being placed on.
         let targets: [Int: SpaceKey]
         var placed: [Int: [Int: CGWindowID]] = [:]
-        let deadline = Date().addingTimeInterval(20)
+        /// Apps already asked again for a window, so none of them opens a pile.
+        var askedAgain: Set<String> = []
+        let began = Date()
+        var deadline: Date { began.addingTimeInterval(20) }
     }
 
     var config = Config() {
@@ -63,7 +66,7 @@ final class Tiler {
     var onLayoutChange: () -> Void = {}
 
     /// Told which apps could not be placed when a reload finishes incomplete.
-    var onIncompleteReload: (_ workspace: String, _ apps: [String]) -> Void = { _, _ in }
+    var onIncompleteReload: (_ workspace: String, _ reasons: [String]) -> Void = { _, _ in }
 
     private var spaces: [SpaceKey: SpaceState] = [:]
     private var owners: [CGWindowID: pid_t] = [:]
@@ -228,11 +231,53 @@ final class Tiler {
             byTitle.prefix(missing).forEach { $0.set(kAXMinimizedAttribute, kCFBooleanFalse) }
 
             // Reopening an app with no windows makes one. If its windows are on another Space,
-            // reopening would switch you there, so leave it alone.
-            let elsewhere = WindowSystem.windowList(.optionAll).contains {
-                $0.pid == app.processIdentifier && !Spaces.containing($0.id).isEmpty
-            }
-            if windows.isEmpty && !elsewhere { open(bundleID) }
+            // reopening would switch you there. It gets a new one here instead, from askAgain.
+            if windows.isEmpty && !hasWindowsElsewhere(app) { open(bundleID) }
+        }
+    }
+
+    /// Gives apps that still have no window here a second push. One that started without showing a window is asked
+    /// to reopen. One with too few windows here, or with its windows on another Space, opens new ones.
+    private func askAgain(_ missing: [String: [SavedWindow]], for current: inout Reload) {
+        for (bundleID, saved) in missing where !current.askedAgain.contains(bundleID) {
+            guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first, app.isFinishedLaunching,
+                  let here = WindowSystem.standardWindows(of: app)?.count else { continue }
+            let isEmpty = here == 0 && !hasWindowsElsewhere(app), started = app.launchDate ?? .distantPast
+            // Leave time for its own windows to turn up, or there would be one too many.
+            guard Date().timeIntervalSince(max(current.began, started)) > (isEmpty || started > current.began ? 5 : 2) else { continue }
+
+            current.askedAgain.insert(bundleID)
+            if isEmpty { open(bundleID); continue }
+            let total = current.workspace.displays.flatMap(\.windows).filter { $0.bundleID == bundleID }.count
+            guard here < total, let command = WindowSystem.newWindowCommand(of: app) else { continue }
+            for _ in 0..<min(saved.count, total - here) { AXUIElementPerformAction(command, kAXPressAction as CFString) }
+        }
+    }
+
+    /// Why an app's windows didn't all come back, in a sentence.
+    private func reason(_ bundleID: String, _ saved: [SavedWindow], in workspace: Workspace) -> String {
+        let name = saved[0].appName
+        guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first else {
+            let isInstalled = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) != nil
+            return isInstalled ? "\(name) didn’t start." : "\(name) isn’t installed."
+        }
+        guard let here = WindowSystem.standardWindows(of: app)?.count else { return "\(name) isn’t responding." }
+        let total = workspace.displays.flatMap(\.windows).filter { $0.bundleID == bundleID }.count
+        if here >= total { return "\(name) has a window here that can’t be moved or resized." }
+        if here > 0 { return "\(name) opened only \(here) of \(total) windows." }
+        guard hasWindowsElsewhere(app) else { return "\(name) is open, but didn’t show a window." }
+        return WindowSystem.newWindowCommand(of: app) == nil
+            ? "\(name) is on another space, and has no New Window command to open one here."
+            : "\(name) is on another space, and didn’t open a new window here."
+    }
+
+    /// Ignores windows that show on several Spaces at once. Those are an app's helpers, not something you opened.
+    private func hasWindowsElsewhere(_ app: NSRunningApplication) -> Bool {
+        let showing = Set(Display.all().map(\.space))
+        return WindowSystem.windowList(.optionAll).contains { window in
+            guard window.pid == app.processIdentifier else { return false }
+            let on = Spaces.containing(window.id)
+            return on.count == 1 && on.isDisjoint(with: showing)
         }
     }
 
@@ -649,15 +694,17 @@ final class Tiler {
         }
         open.forEach { owners[$0.id] = $0.pid }
 
-        let missing = current.workspace.displays.enumerated().flatMap { d, saved in
-            saved.windows.enumerated().filter { current.placed[d]?[$0.offset] == nil }.map(\.element.appName)
-        }
+        let missing = Dictionary(grouping: current.workspace.displays.enumerated().flatMap { d, saved in
+            saved.windows.enumerated().filter { current.placed[d]?[$0.offset] == nil }.map(\.element)
+        }, by: \.bundleID)
         if missing.isEmpty {
             reload = nil
         } else if Date() > current.deadline {
             reload = nil
-            onIncompleteReload(current.workspace.name, Array(Set(missing)).sorted())
+            onIncompleteReload(current.workspace.name, missing.map { reason($0.key, $0.value, in: current.workspace) }.sorted())
         } else {
+            // New windows open on the Space you are looking at, so only while that is the one being reloaded.
+            if Set(displays.map(\.key)).isSuperset(of: current.targets.values) { askAgain(missing, for: &current) }
             reload = current
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
                 if self?.reload != nil { self?.scheduleSync(settle: false) }

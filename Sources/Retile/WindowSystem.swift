@@ -126,6 +126,23 @@ enum WindowSystem {
                       appName: app.localizedName ?? "", title: "", frame: frame)
     }
 
+    /// An app's ordinary windows on this Space, minimized ones too. Nil if it doesn't answer.
+    static func standardWindows(of app: NSRunningApplication) -> [AXUIElement]? {
+        let windows: [AXUIElement]? = AXUIElement.app(app.processIdentifier).value(kAXWindowsAttribute)
+        return windows?.filter { $0.value(kAXSubroleAttribute) == kAXStandardWindowSubrole }
+    }
+
+    /// "New Window" in an app's menus, or "New Finder Window". Only by name: ⌘N is often a new note, email or chat.
+    static func newWindowCommand(of app: NSRunningApplication) -> AXUIElement? {
+        func children(_ element: AXUIElement) -> [AXUIElement] { element.value(kAXChildrenAttribute) ?? [] }
+        guard let bar: AXUIElement = AXUIElement.app(app.processIdentifier).value(kAXMenuBarAttribute) else { return nil }
+        let names = ["New Window", "New \(app.localizedName ?? "") Window"]
+        for menu in children(bar).dropFirst().flatMap(children) { // after the Apple menu
+            if let item = children(menu).first(where: { names.contains($0.value(kAXTitleAttribute) ?? "") && children($0).isEmpty }) { return item }
+        }
+        return nil
+    }
+
     static func setHidden(_ hidden: Bool, _ pid: pid_t) {
         AXUIElement.app(pid).set(kAXHiddenAttribute, hidden ? kCFBooleanTrue : kCFBooleanFalse)
     }

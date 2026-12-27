@@ -3,7 +3,6 @@ import Foundation
 
 /// config.json. Anything left out keeps its default.
 public struct Config: Codable, Equatable {
-    public var tileAutomatically = true
     /// macOS has the last word on this one, so it is brought up to date when Retile starts.
     public var openAtLogin = false
     /// Points between windows and around the edge.
@@ -21,12 +20,11 @@ public struct Config: Codable, Equatable {
 
     public init() {}
 
-    enum CodingKeys: String, CodingKey, CaseIterable { case tileAutomatically, openAtLogin, gap, dimOtherWindows, dimAmount, focusStyle, focusWidth, focusHeight, shortcuts }
+    enum CodingKeys: String, CodingKey, CaseIterable { case openAtLogin, gap, dimOtherWindows, dimAmount, focusStyle, focusWidth, focusHeight, shortcuts }
 
     public init(from decoder: Decoder) throws {
-        try decoder.allowOnly(CodingKeys.self)
+        try decoder.allowOnly(CodingKeys.self, ignoring: ["tileAutomatically"]) // a setting until 27 December 2026
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        tileAutomatically = try c.decodeIfPresent(Bool.self, forKey: .tileAutomatically) ?? tileAutomatically
         openAtLogin = try c.decodeIfPresent(Bool.self, forKey: .openAtLogin) ?? openAtLogin
         gap = try c.decodeIfPresent(CGFloat.self, forKey: .gap) ?? gap
         dimOtherWindows = try c.decodeIfPresent(Bool.self, forKey: .dimOtherWindows) ?? dimOtherWindows
@@ -50,7 +48,6 @@ public struct Config: Codable, Equatable {
     /// Written out so that an automatic size shows up in the file, as null.
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(tileAutomatically, forKey: .tileAutomatically)
         try c.encode(openAtLogin, forKey: .openAtLogin)
         try c.encode(gap, forKey: .gap)
         try c.encode(dimOtherWindows, forKey: .dimOtherWindows)

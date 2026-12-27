@@ -14,7 +14,6 @@ final class DemoDesktop {
     enum Arrangement: String, CaseIterable { case writing = "Writing", coding = "Coding" }
 
     static let area = CGRect(x: 40, y: 34, width: 560, height: 240)
-    static let limit = 6
 
     private(set) var panes: [Pane] = []
     private(set) var focused: Int?
@@ -24,9 +23,6 @@ final class DemoDesktop {
     private var layout = Layout<Int>()
     private var nextID = 0
 
-    var isEmpty: Bool { panes.isEmpty }
-    var isFull: Bool { panes.count >= Self.limit }
-
     func reset(count: Int) {
         arrangement = nil
         while panes.count > count { close() }
@@ -35,7 +31,6 @@ final class DemoDesktop {
     }
 
     func open() {
-        guard !isFull else { return }
         nextID += 1
         layout.insert(nextID, near: focused, in: Self.area)
         focused = nextID

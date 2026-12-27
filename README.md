@@ -2,8 +2,7 @@
 
 A menu bar tiling window manager for macOS 14 and later.
 
-- **Automatic tiling.** A new window splits the tile of the window you were using. Closing one gives its space back.
-- **Free windows.** Windows are resized to fit, never held in place. Move or resize one and it stays there until its own tile changes or you retile.
+- **Free windows.** Windows are resized to fit, never held in place. Move or resize one and it stays there until you retile.
 - **Retile Active Space** (`⌃⌥⌘T`) puts every window back in a tile. Drag a window onto another tile first and they swap.
 - **Window actions.** Rectangle's halves, corners, thirds, maximize, resize, center and restore, with its shortcuts. They
   move the current window without touching its tile, so retiling brings it back.

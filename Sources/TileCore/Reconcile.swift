@@ -7,15 +7,9 @@ public extension Layout {
         public init(id: ID, pid: Int32) { self.id = id; self.pid = pid }
     }
 
-    struct Change: Equatable {
-        public var added: [ID] = []
-        public var removed: [ID] = []
-        public var isEmpty: Bool { added.isEmpty && removed.isEmpty }
-    }
-
     /// Brings the tree in line with the windows that exist now.
     /// `focus` lists windows most recently focused first; a new window splits the first one present.
-    mutating func reconcile(with members: [Member], owners: [ID: Int32], focus: [ID], in rect: CGRect) -> Change {
+    mutating func reconcile(with members: [Member], owners: [ID: Int32], focus: [ID], in rect: CGRect) {
         let present = Set(members.map(\.id)), known = Set(ids)
         var added = members.filter { !known.contains($0.id) }
         var removed = ids.filter { !present.contains($0) }
@@ -32,6 +26,5 @@ public extension Layout {
         for (i, member) in added.enumerated() {
             insert(member.id, near: i == 0 ? neighbour : nil, in: rect)
         }
-        return Change(added: added.map(\.id), removed: removed)
     }
 }

@@ -74,17 +74,11 @@ struct Panel: View {
             .accessibilityLabel("Retile Active Space")
             appMenu
         }
-        HStack(spacing: 8) {
-            Toggle(isOn: Binding(get: { model.focusing }, set: { _ in app.dismissPanel { app.toggleFocus() } })) {
-                SwitchLabel(title: "Focus", detail: shortcuts.focus.symbols.joined(), symbol: "square.inset.filled")
-            }
-            .onHover { point($0, .focus) }
-            .accessibilityLabel("Focus on current window")
-            Toggle(isOn: Binding(get: { model.config.tileAutomatically }, set: { app.setAutomatic($0) })) {
-                SwitchLabel(title: "Tile automatically", detail: model.config.tileAutomatically ? "On" : "Off", symbol: "square.split.2x1.fill")
-            }
-            .accessibilityLabel("Tile automatically")
+        Toggle(isOn: Binding(get: { model.focusing }, set: { _ in app.dismissPanel { app.toggleFocus() } })) {
+            SwitchLabel(title: "Focus", detail: shortcuts.focus.symbols.joined(), symbol: "square.inset.filled")
         }
+        .onHover { point($0, .focus) }
+        .accessibilityLabel("Focus on current window")
         .toggleStyle(TileSwitch())
         Moves(shortcuts: shortcuts, pointed: pointed, point: point) { placement in
             // You rarely want just one step of these, so the panel stays for the next.

@@ -284,11 +284,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         showCurrent()
     }
 
-    func setAutomatic(_ on: Bool) {
-        changeSetting { $0.tileAutomatically = on }
-        if on { showCurrent() }
-    }
-
     /// Holds a different key with F for Focus.
     func setPowerKey(_ modifier: Shortcut.Modifier) {
         changeSetting {
@@ -383,12 +378,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         folder = try SharedFolder()
         folder.onEdit = { [weak self] in try self?.take($0, $1) }
         folder.onErrors = { [weak self] in self?.model.fileError = $0.map { "\($0.key.rawValue): \($0.value)" }.sorted().first }
-        if folder.read(.config) == nil {
-            // This one setting used to live in the app's preferences.
-            model.config.tileAutomatically = Defaults.shared.object(forKey: "automatic") as? Bool ?? true
-            tiler.config = model.config
-            try folder.write(model.config, to: .config)
-        }
+        if folder.read(.config) == nil { try folder.write(model.config, to: .config) }
         if folder.read(.workspaces) == nil { try folder.write(model.workspaces, to: .workspaces) }
         folder.start()
         isOpen = true

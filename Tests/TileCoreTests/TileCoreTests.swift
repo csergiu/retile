@@ -36,9 +36,9 @@ final class TileCoreTests: XCTestCase {
     func testNewWindowOnlyDisturbsTheTileItSplits() {
         var l = layout(1, 2, 3)
         let before = l.tiles(in: screen)
-        let change = l.reconcile(with: [1, 2, 3, 4].map { .init(id: $0, pid: Int32($0)) }, owners: [:], focus: [9, 2, 1], in: screen)
+        l.reconcile(with: [1, 2, 3, 4].map { .init(id: $0, pid: Int32($0)) }, owners: [:], focus: [9, 2, 1], in: screen)
         let after = l.tiles(in: screen)
-        XCTAssertEqual(change.added, [4])
+        XCTAssertEqual(Set(l.ids), [1, 2, 3, 4])
         XCTAssertEqual(before.keys.filter { before[$0] != after[$0] }, [2])
         XCTAssertEqual(after[2]!.union(after[4]!), before[2]!)
     }
@@ -46,7 +46,7 @@ final class TileCoreTests: XCTestCase {
     func testClosingGivesSpaceToSibling() {
         var l = layout(1, 2, 3) // 3 split 1
         let before = l.tiles(in: screen)
-        _ = l.reconcile(with: [1, 2].map { .init(id: $0, pid: 1) }, owners: [3: 1], focus: [], in: screen)
+        l.reconcile(with: [1, 2].map { .init(id: $0, pid: 1) }, owners: [3: 1], focus: [], in: screen)
         XCTAssertEqual(l.tiles(in: screen)[1], before[1]!.union(before[3]!))
         XCTAssertEqual(l.tiles(in: screen)[2], before[2])
     }
@@ -54,9 +54,9 @@ final class TileCoreTests: XCTestCase {
     func testTabSwitchKeepsTile() {
         var l = layout(1, 2, 3)
         let before = l.tiles(in: screen)
-        let change = l.reconcile(with: [.init(id: 1, pid: 1), .init(id: 20, pid: 2), .init(id: 3, pid: 3)],
-                                 owners: [1: 1, 2: 2, 3: 3], focus: [], in: screen)
-        XCTAssertTrue(change.isEmpty)
+        l.reconcile(with: [.init(id: 1, pid: 1), .init(id: 20, pid: 2), .init(id: 3, pid: 3)],
+                    owners: [1: 1, 2: 2, 3: 3], focus: [], in: screen)
+        XCTAssertEqual(Set(l.ids), [1, 20, 3])
         XCTAssertEqual(l.tiles(in: screen)[20], before[2])
     }
 
@@ -93,6 +93,13 @@ final class TileCoreTests: XCTestCase {
 
     /// A display without its menu bar.
     func display(_ width: CGFloat, _ height: CGFloat, bar: CGFloat = 25) -> CGRect { CGRect(x: 0, y: bar, width: width, height: height - bar) }
+
+    /// Settings files from before automatic tiling was removed still work, and lose the old setting when next written.
+    func testOldTilingSettingIsIgnored() throws {
+        let c = try JSONDecoder().decode(Config.self, from: Data(#"{"tileAutomatically":true,"gap":12}"#.utf8))
+        XCTAssertEqual(c.gap, 12)
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(c), as: UTF8.self).contains("tileAutomatically"))
+    }
 
     func testAutomaticFocusSizeSuitsTheDisplay() {
         func percent(_ width: CGFloat, _ height: CGFloat) -> [Int] {

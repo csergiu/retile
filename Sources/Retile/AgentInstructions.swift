@@ -54,7 +54,6 @@ A list. The first nine reload with the `reloadWorkspace` shortcut and their posi
 
 ## config.json: settings
 
-- `tileAutomatically`: tile windows as they open and close. Turning it on tiles the current space.
 - `openAtLogin`: open Retile when the user logs in. Edits to this one only count while Retile is running.
 - `gap`: points between windows, from 0 to 100.
 - `dimOtherWindows`: darken every window except the one in use.

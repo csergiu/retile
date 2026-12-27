@@ -45,7 +45,6 @@ struct SettingsView: View {
                 }
             }
             Section("Windows") {
-                Toggle("Tile automatically", isOn: Binding(get: { model.config.tileAutomatically }, set: { app.setAutomatic($0) }))
                 LabeledContent("Gap between windows") {
                     value("\(Int(gap ?? model.config.gap)) pt") {
                         Slider(value: Binding(get: { gap ?? model.config.gap }, set: { gap = $0.rounded() }), in: 0...40) { editing in

@@ -3,7 +3,7 @@ import TileCore
 
 /// The first-run guide: a small desktop that behaves like the real one.
 struct Guide: View {
-    enum Page: Int, CaseIterable { case welcome, access, tiling, moving, focus, workspaces, agents }
+    enum Page: Int, CaseIterable { case welcome, access, moving, focus, workspaces, agents }
 
     static let size = CGSize(width: 640, height: 580)
     static let stage = CGSize(width: 640, height: 350)
@@ -51,7 +51,6 @@ struct Guide: View {
         switch page {
         case .welcome: "Welcome to Retile"
         case .access: model.allowed ? "Retile can move your windows" : "Let Retile move your windows"
-        case .tiling: "New windows make room"
         case .moving: "Move anything, any time"
         case .focus: "One window, nothing else"
         case .workspaces: "Keep the layouts you like"
@@ -65,8 +64,7 @@ struct Guide: View {
         case .access:
             model.allowed ? "Accessibility access is on, so you’re ready to tile."
                 : "macOS asks for Accessibility access before an app can resize windows. Retile uses it to see which windows are open and to move them, and nothing else."
-        case .tiling: "Each new window takes half of the one you’re using, shown here in yellow. Close it and the space goes back."
-        case .moving: "Drag a window or snap it with a shortcut, and it stays there. Retile to put everything back in place. Drop one on another first and they swap."
+        case .moving: "Drag a window or snap it with a shortcut, and it stays there. Retile when you want every window back in a tile. Drop one on another first and they swap."
         case .focus: "Focus centers the window you’re using and hides the rest. Turn it off and everything goes back where it was. To fill the screen instead, look in Settings."
         case .workspaces: "Press \(keys(\.saveWorkspace)) to save your windows as a workspace, and \(keys(\.reloadWorkspace)) to bring the first one back. Apps that aren’t running will open."
         case .agents: "Your windows, workspaces and settings are plain files in ~/.config/retile. Any agent that can edit files can change them, and Retile applies each change as it’s saved."
@@ -93,11 +91,6 @@ struct Guide: View {
 
     @ViewBuilder private var controls: some View {
         switch page {
-        case .tiling:
-            StageBar {
-                Button("Open a Window") { move { desktop.open() } }.disabled(desktop.isFull)
-                Button("Close a Window") { move { desktop.close() } }.disabled(desktop.isEmpty)
-            }
         case .moving:
             StageBar {
                 ForEach([Placement.leftHalf, .center], id: \.self) { placement in
@@ -200,7 +193,6 @@ struct Guide: View {
             if Task.isCancelled { return }
             move { desktop.loosen() }
         case .access: move { desktop.retile() }
-        case .tiling: move { desktop.reset(count: 1) }
         case .moving: move { desktop.reset(count: 3); desktop.loosen() }
         case .focus: move { desktop.reset(count: 3) }
         case .workspaces: move { desktop.show(.writing) }

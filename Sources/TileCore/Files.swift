@@ -45,9 +45,9 @@ struct AnyKey: CodingKey {
 
 extension Decoder {
     /// Catches typos, which would otherwise be ignored without a word.
-    func allowOnly<K: CodingKey & CaseIterable>(_ keys: K.Type, and more: [String] = []) throws {
+    func allowOnly<K: CodingKey & CaseIterable>(_ keys: K.Type, and more: [String] = [], ignoring old: [String] = []) throws {
         let known = keys.allCases.map(\.stringValue) + more
-        if let stray = try container(keyedBy: AnyKey.self).allKeys.first(where: { !known.contains($0.stringValue) }) {
+        if let stray = try container(keyedBy: AnyKey.self).allKeys.first(where: { !(known + old).contains($0.stringValue) }) {
             throw FileError("\"\(stray.stringValue)\" isn't a setting here. Use \(known.sorted().joined(separator: ", ")).")
         }
     }

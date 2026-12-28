@@ -42,9 +42,9 @@ then lets go. Drag things around, resize them, pile them up, and press one short
 ## The app
 
 <p align="center">
-  <img src="docs/images/panel.png" alt="Retile's menu bar panel: a miniature of the screen, the Retile and Focus buttons, a grid of window moves, and two saved workspaces" width="374">
+  <img src="docs/images/panel.png" alt="Retile's menu bar panel: a miniature of the screen, the Retile, Focus and Scratch Screen buttons, a grid of window moves, and two saved workspaces" width="374">
   &nbsp;&nbsp;
-  <img src="docs/images/settings.png" alt="Retile's settings: the Focus style, size and shortcut, the gap between windows, dimming, and opening at login" width="374">
+  <img src="docs/images/settings.png" alt="Retile's settings: the Focus style, size and shortcut, the apps on the scratch screen, the gap between windows, dimming, and opening at login" width="374">
 </p>
 
 Retile lives in the menu bar. Its panel shows your windows in miniature: point at an action to see what it will do,
@@ -53,6 +53,8 @@ or click a window to jump to it.
 - **Tiling.** Windows share the whole screen, with a gap you choose. Drop a window on another one's tile before you
   retile and the two swap.
 - **Focus.** The window glides to the center at a comfortable size for your display. Pick your own size, or fill the screen.
+- **Scratch screen.** An overlay for apps you only dip into, like music and mail. It comes up over whatever you're doing, on
+  any space, already tiled. Press the shortcut again, click outside or switch apps, and it's gone.
 - **Workspaces.** Reloading one opens the apps that aren't running and any windows missing from the space you're on,
   then puts everything in place.
 - **Window moves.** Halves, corners, thirds, maximize, center and more, with the same shortcuts as Rectangle. Moving a
@@ -86,6 +88,7 @@ Retile has no network code. Your windows, layouts and settings stay on your Mac.
 | --- | --- |
 | Retile the space you're on | Right ⌘T |
 | Focus on and off | Right ⌘F |
+| Show or hide the scratch screen | Right ⌘S |
 | Save a workspace | ⌃⌥⌘S |
 | Reload workspaces 1 to 9 | ⌃⌥⌘1 to ⌃⌥⌘9 |
 | Left, right, top or bottom half | ⌥⌘← · ⌥⌘→ · ⌥⌘↑ · ⌥⌘↓ |
@@ -96,7 +99,7 @@ Retile has no network code. Your windows, layouts and settings stay on your Mac.
 | Smaller, larger | ⌃⌥- · ⌃⌥= |
 | Center, restore | ⌃⌥C · ⌃⌥⌫ |
 
-Change any of them in `~/.config/retile/config.json`. The Focus key is in Settings too.
+Right ⌘ shortcuts leave the left ⌘ key alone, so ⌘S on that side still saves. Change any of them in `~/.config/retile/config.json`. The Focus key is in Settings too.
 
 ## Agents
 

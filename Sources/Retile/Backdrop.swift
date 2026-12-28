@@ -9,11 +9,36 @@ final class Backdrop {
     /// Changes at once if it is showing.
     var opacity: CGFloat { didSet { if opacity != oldValue { NSWindow.fade(panes, to: opacity, 0) } } }
     private let spaces: NSWindow.CollectionBehavior
+    /// Without this, clicks go through to whatever is underneath.
+    private let onClick: (() -> Void)?
 
-    init(color: NSColor, opacity: CGFloat = 1, spaces: NSWindow.CollectionBehavior = []) {
+    init(color: NSColor, opacity: CGFloat = 1, spaces: NSWindow.CollectionBehavior = [], onClick: (() -> Void)? = nil) {
         self.color = color
         self.opacity = opacity
         self.spaces = spaces
+        self.onClick = onClick
+    }
+
+    /// Covers everything there is now. Windows raised later come in front.
+    func showInFront(duration: TimeInterval) {
+        if panes.isEmpty {
+            panes = NSWindow.sheets(of: color, spaces: spaces, onClick: onClick)
+            NSWindow.fade(panes, to: opacity, duration)
+        }
+        panes.forEach { $0.orderFrontRegardless() }
+    }
+
+    func rebuildInFront() {
+        guard !panes.isEmpty else { return }
+        panes.forEach { $0.close() }
+        panes = []
+        showInFront(duration: 0)
+    }
+
+    /// The windows behind it, out of a list from front to back.
+    func covered(in order: [CGWindowID]) -> ArraySlice<CGWindowID> {
+        let mine = Set(panes.map { CGWindowID($0.windowNumber) })
+        return order.firstIndex(where: mine.contains).map { order[$0...] } ?? []
     }
 
     func show(behind id: CGWindowID, duration: TimeInterval) {
@@ -94,12 +119,16 @@ final class Curtain {
 
 private extension NSWindow {
     /// One clear, click-through window per display.
-    static func sheets(of color: NSColor, spaces: CollectionBehavior = []) -> [NSWindow] {
+    static func sheets(of color: NSColor, spaces: CollectionBehavior = [], onClick: (() -> Void)? = nil) -> [NSWindow] {
         NSScreen.screens.map { screen in
-            let sheet = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
+            // A panel can be clicked without bringing Retile to the front.
+            let sheet = onClick == nil ? NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
+                : NSPanel(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            sheet.hidesOnDeactivate = false
+            if let onClick { sheet.contentView = ClickView(onClick) }
             sheet.backgroundColor = color
             sheet.isReleasedWhenClosed = false
-            sheet.ignoresMouseEvents = true
+            sheet.ignoresMouseEvents = onClick == nil
             sheet.animationBehavior = .none
             sheet.hasShadow = false
             sheet.collectionBehavior = spaces.union([.transient, .ignoresCycle])
@@ -120,4 +149,12 @@ private extension NSWindow {
             windows.forEach { $0.animator().alphaValue = alpha }
         }, completionHandler: then)
     }
+}
+
+private final class ClickView: NSView {
+    private let onClick: () -> Void
+    init(_ onClick: @escaping () -> Void) { self.onClick = onClick; super.init(frame: .zero) }
+    required init?(coder: NSCoder) { fatalError() }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) { onClick() }
 }

@@ -1,7 +1,8 @@
 import AppKit
 
-/// Which macOS Space is showing on each display. There is no public API for this, so it reads
-/// (never changes) state from SkyLight. If a symbol ever goes away, everything counts as one Space.
+/// Which macOS Space is showing on each display. There is no public API for this, so it reads state from SkyLight.
+/// The one thing it changes is where the scratch screen's apps show up, like Assign To in the Dock's menus.
+/// If a symbol ever goes away, everything counts as one Space.
 enum Spaces {
     private static let handle = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY)
 
@@ -13,6 +14,13 @@ enum Spaces {
     private static let currentSpace = load("CGSManagedDisplayGetCurrentSpace", as: (@convention(c) (Int32, CFString) -> UInt64).self)
     private static let spaceType = load("CGSSpaceGetType", as: (@convention(c) (Int32, UInt64) -> Int32).self)
     private static let spacesForWindows = load("CGSCopySpacesForWindows", as: (@convention(c) (Int32, Int32, CFArray) -> Unmanaged<CFArray>?).self)
+
+    private static let assignToAll = load("SLSProcessAssignToAllSpaces", as: (@convention(c) (Int32, pid_t) -> Int32).self)
+    private static let assignToOne = load("SLSProcessAssignToSpace", as: (@convention(c) (Int32, pid_t, UInt64) -> Int32).self)
+
+    /// Puts an app's windows, and any it opens later, on every Space. Lasts until the app quits.
+    static func showEverywhere(_ pid: pid_t) { _ = assignToAll?(connection, pid) }
+    static func show(_ pid: pid_t, on space: UInt64) { _ = assignToOne?(connection, pid, space) }
 
     static func current(onDisplay uuid: String) -> UInt64 {
         // With "Displays have separate Spaces" off, all displays share the one called "Main".

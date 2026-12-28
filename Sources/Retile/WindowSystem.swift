@@ -72,6 +72,9 @@ enum WindowSystem {
     static let only = ProcessInfo.processInfo.environment["RETILE_ONLY"]
     #endif
 
+    /// Bundle IDs of the scratch screen's apps, which are left out of snapshots.
+    static var scratchApps: Set<String> = []
+
     static func manages(_ app: NSRunningApplication) -> Bool {
         #if DEBUG
         if let only, app.bundleIdentifier?.hasPrefix(only) != true { return false }
@@ -79,33 +82,49 @@ enum WindowSystem {
         return app.activationPolicy == .regular && app.processIdentifier != getpid() && !app.isTerminated
     }
 
-    /// Resizable, standard windows visible right now.
+    /// Resizable, standard windows visible right now, apart from the scratch screen's.
     static func snapshot() -> Snapshot {
         var onScreen: [pid_t: Set<CGWindowID>] = [:]
         for info in windowList(.optionOnScreenOnly) { onScreen[info.pid, default: []].insert(info.id) }
 
         var result = Snapshot()
         for (pid, ids) in onScreen {
-            guard let app = NSRunningApplication(processIdentifier: pid), manages(app) else { continue }
-            guard let elements: [AXUIElement] = AXUIElement.app(pid).value(kAXWindowsAttribute) else {
-                result.unanswered.formUnion(ids)
-                continue
-            }
-            for element in elements {
-                guard let id = element.windowID, ids.contains(id),
-                      element.value(kAXSubroleAttribute) == kAXStandardWindowSubrole,
-                      element.value(kAXMinimizedAttribute) != true,
-                      element.value("AXFullScreen") != true,
-                      element.canSet(kAXSizeAttribute), element.canSet(kAXPositionAttribute),
-                      let frame = element.frame else { continue }
-                result.windows.append(Window(
-                    id: id, pid: pid, element: element, bundleID: app.bundleIdentifier ?? "",
-                    appName: app.localizedName ?? "", title: element.value(kAXTitleAttribute) ?? "", frame: frame))
-            }
+            guard let app = NSRunningApplication(processIdentifier: pid), manages(app), !scratchApps.contains(app.bundleIdentifier ?? "") else { continue }
+            if let windows = windows(of: app, ids) { result.windows += windows } else { result.unanswered.formUnion(ids) }
         }
         // Left to right, then top to bottom, so a first layout follows what is on screen.
         result.windows.sort { ($0.frame.minX, $0.frame.minY, $0.id) < ($1.frame.minX, $1.frame.minY, $1.id) }
         return result
+    }
+
+    /// An app's resizable, standard windows on this Space, or just the ones on screen. Nil if it doesn't answer.
+    static func windows(of app: NSRunningApplication, _ onScreen: Set<CGWindowID>? = nil) -> [Window]? {
+        let pid = app.processIdentifier
+        guard let elements: [AXUIElement] = AXUIElement.app(pid).value(kAXWindowsAttribute) else { return nil }
+        return elements.compactMap { element in
+            guard let id = element.windowID, onScreen?.contains(id) != false,
+                  element.value(kAXSubroleAttribute) == kAXStandardWindowSubrole,
+                  element.value(kAXMinimizedAttribute) != true,
+                  element.value("AXFullScreen") != true,
+                  element.canSet(kAXSizeAttribute), element.canSet(kAXPositionAttribute),
+                  let frame = element.frame else { return nil }
+            return Window(id: id, pid: pid, element: element, bundleID: app.bundleIdentifier ?? "",
+                          appName: app.localizedName ?? "", title: element.value(kAXTitleAttribute) ?? "", frame: frame)
+        }
+    }
+
+    /// Everything on screen from front to back, whatever its level.
+    static func windowNumbers() -> [CGWindowID] {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[CFString: Any]] ?? []
+        return list.compactMap { $0[kCGWindowNumber] as? CGWindowID }
+    }
+
+    /// Starts an app, or asks one without windows to make one, without bringing it to the front.
+    static func open(_ bundleID: String) {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = false
+        NSWorkspace.shared.openApplication(at: url, configuration: configuration)
     }
 
     /// Normal-level windows. Pass `.optionAll` to include other Spaces.

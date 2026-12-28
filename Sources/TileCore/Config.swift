@@ -16,11 +16,16 @@ public struct Config: Codable, Equatable {
     /// Size of the centered window, as shares of the display inside the gap. Nil is automatic.
     public var focusWidth: CGFloat?
     public var focusHeight: CGFloat?
+    /// Bundle IDs of the apps on the scratch screen. The first gets the largest tile.
+    public var scratchApps: [String] = []
+    public var tileScratch = true
     public var shortcuts = Shortcuts()
 
     public init() {}
 
-    enum CodingKeys: String, CodingKey, CaseIterable { case openAtLogin, gap, dimOtherWindows, dimAmount, focusStyle, focusWidth, focusHeight, shortcuts }
+    enum CodingKeys: String, CodingKey, CaseIterable {
+        case openAtLogin, gap, dimOtherWindows, dimAmount, focusStyle, focusWidth, focusHeight, scratchApps, tileScratch, shortcuts
+    }
 
     public init(from decoder: Decoder) throws {
         try decoder.allowOnly(CodingKeys.self, ignoring: ["tileAutomatically"]) // a setting until 27 December 2026
@@ -36,6 +41,9 @@ public struct Config: Codable, Equatable {
         }
         focusWidth = try c.decodeIfPresent(CGFloat.self, forKey: .focusWidth)
         focusHeight = try c.decodeIfPresent(CGFloat.self, forKey: .focusHeight)
+        scratchApps = try c.decodeIfPresent([String].self, forKey: .scratchApps) ?? scratchApps
+        if let twice = scratchApps.repeated { throw FileError("\"\(twice)\" is in \"scratchApps\" twice.") }
+        tileScratch = try c.decodeIfPresent(Bool.self, forKey: .tileScratch) ?? tileScratch
         shortcuts = try c.decodeIfPresent(Shortcuts.self, forKey: .shortcuts) ?? shortcuts
         guard (0...100).contains(gap) else { throw FileError("\"gap\" should be from 0 to 100 points.") }
         for (name, share) in [("focusWidth", focusWidth), ("focusHeight", focusHeight)] {
@@ -55,6 +63,8 @@ public struct Config: Codable, Equatable {
         try c.encode(focusStyle, forKey: .focusStyle)
         try c.encode(focusWidth, forKey: .focusWidth)
         try c.encode(focusHeight, forKey: .focusHeight)
+        try c.encode(scratchApps, forKey: .scratchApps)
+        try c.encode(tileScratch, forKey: .tileScratch)
         try c.encode(shortcuts, forKey: .shortcuts)
     }
 }
@@ -70,6 +80,12 @@ public extension Config {
 
     /// The width and height of a centered window, as shares of the display inside the gap.
     ///
+    /// The part of the display the scratch screen tiles: a comfortable width for each window, with yours still showing around it.
+    func scratchArea(windows: Int, in usable: CGRect) -> CGRect {
+        let size = CGSize(width: min(usable.width * 0.92, CGFloat(max(windows, 1)) * 1300), height: usable.height * 0.9)
+        return CGRect(x: usable.midX - size.width / 2, y: usable.midY - size.height / 2, width: size.width, height: size.height)
+    }
+
     /// Automatic aims for a comfortable width rather than a fixed share: room for a sidebar and content without turning
     /// your head, which is half of an ultrawide but most of a laptop. The rest stays dark, so it still looks like Focus.
     func focusShares(in usable: CGRect) -> CGSize {
@@ -90,6 +106,7 @@ public extension Config {
 public struct Shortcuts: Codable, Equatable {
     public var retile = Shortcut("rightcmd+t")!
     public var focus = Shortcut("rightcmd+f")!
+    public var scratch = Shortcut("rightcmd+s")!
     public var saveWorkspace = Shortcut("ctrl+alt+cmd+s")!
     /// The first nine workspaces use this with their own number in place of 1.
     public var reloadWorkspace = Shortcut("ctrl+alt+cmd+1")!
@@ -98,7 +115,7 @@ public struct Shortcuts: Codable, Equatable {
 
     public init() {}
 
-    enum CodingKeys: String, CodingKey, CaseIterable { case retile, focus, saveWorkspace, reloadWorkspace }
+    enum CodingKeys: String, CodingKey, CaseIterable { case retile, focus, scratch, saveWorkspace, reloadWorkspace }
 
     public init(from decoder: Decoder) throws {
         try decoder.allowOnly(CodingKeys.self, and: Placement.allCases.map(\.rawValue))
@@ -110,12 +127,13 @@ public struct Shortcuts: Codable, Equatable {
         }
         retile = try c.decodeIfPresent(Shortcut.self, forKey: .retile) ?? retile
         focus = try c.decodeIfPresent(Shortcut.self, forKey: .focus) ?? focus
+        scratch = try c.decodeIfPresent(Shortcut.self, forKey: .scratch) ?? scratch
         saveWorkspace = try c.decodeIfPresent(Shortcut.self, forKey: .saveWorkspace) ?? saveWorkspace
         reloadWorkspace = try c.decodeIfPresent(Shortcut.self, forKey: .reloadWorkspace) ?? reloadWorkspace
         guard reloadWorkspace.key == "1" else {
             throw FileError("\"reloadWorkspace\" should end in 1, like ctrl+alt+cmd+1. Workspaces 2 to 9 follow from it.")
         }
-        let all = [retile, focus, saveWorkspace] + (1...9).map(workspace) + Placement.allCases.compactMap { placements[$0] }
+        let all = [retile, focus, scratch, saveWorkspace] + (1...9).map(workspace) + Placement.allCases.compactMap { placements[$0] }
         for (i, shortcut) in all.enumerated() where all[..<i].contains(where: shortcut.overlaps) {
             throw FileError("\(shortcut.text) is used for two shortcuts.")
         }
@@ -125,6 +143,7 @@ public struct Shortcuts: Codable, Equatable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(retile, forKey: .retile)
         try c.encode(focus, forKey: .focus)
+        try c.encode(scratch, forKey: .scratch)
         try c.encode(saveWorkspace, forKey: .saveWorkspace)
         try c.encode(reloadWorkspace, forKey: .reloadWorkspace)
         var moves = encoder.container(keyedBy: AnyKey.self)

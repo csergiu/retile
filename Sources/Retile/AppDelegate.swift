@@ -56,6 +56,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
             self.model.focusing = self.tiler.isFocusing
             self.statusItem.button?.image = self.tiler.isFocusing ? Style.focusIcon : Style.menuBarIcon
         }
+        tiler.scratch.onChange = { [weak self] in
+            guard let self else { return }
+            self.model.scratching = self.tiler.scratch.isOpen
+            self.tiler.followScratch()
+        }
         waitForAccess()
         if !Defaults.shared.bool(forKey: "guideSeen") { showGuide() }
     }
@@ -98,6 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         var shortcuts: [(keys: Shortcut, action: () -> Void)] = [
             (keys.retile, { [weak self] in self?.retile() }),
             (keys.focus, { [weak self] in self?.toggleFocus() }),
+            (keys.scratch, { [weak self] in self?.toggleScratch() }),
             (keys.saveWorkspace, { [weak self] in self?.saveWorkspace() }),
         ]
         for (placement, shortcut) in keys.placements {
@@ -199,6 +205,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     func applicationDidBecomeActive(_ notification: Notification) { model.canShowWindows = StandIn.canShowWindows }
 
     @objc func showSettings() {
+        tiler.scratch.close(refocus: false)
         model.canShowWindows = StandIn.canShowWindows
         syncLoginItem()
         if settings == nil {
@@ -271,6 +278,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     func toggleFocus() {
         if let demo = model.demo?.focus, guide?.isKeyWindow == true { return demo() }
         if !tiler.toggleFocus() { NSSound.beep() } // nothing to focus on
+    }
+
+    func toggleScratch() {
+        if model.config.scratchApps.isEmpty { return showSettings() } // to choose some
+        if !tiler.toggleScratch() { NSSound.beep() } // full-screen Spaces have no room for it
+    }
+
+    func addScratchApp(_ bundleID: String) {
+        guard !model.config.scratchApps.contains(bundleID) else { return }
+        changeSetting { $0.scratchApps.append(bundleID) }
+    }
+    func removeScratchApp(_ bundleID: String) { changeSetting { $0.scratchApps.removeAll { $0 == bundleID } } }
+    func setTileScratch(_ on: Bool) { changeSetting { $0.tileScratch = on } }
+
+    /// Open apps that aren't on the scratch screen yet, by name.
+    var appsForScratch: [(id: String, name: String)] {
+        NSWorkspace.shared.runningApplications.filter { WindowSystem.manages($0) }
+            .compactMap { app in app.bundleIdentifier.map { ($0, app.localizedName ?? $0) } }
+            .filter { !model.config.scratchApps.contains($0.0) }
+            .sorted { $0.1.localizedStandardCompare($1.1) == .orderedAscending }
+    }
+
+    func chooseScratchApp() {
+        let panel = NSOpenPanel()
+        panel.directoryURL = URL(filePath: "/Applications")
+        panel.allowedContentTypes = [.application]
+        panel.prompt = "Add"
+        guard panel.runModal() == .OK, let url = panel.url, let id = Bundle(url: url)?.bundleIdentifier else { return }
+        addScratchApp(id)
     }
 
     func move(to placement: Placement) {

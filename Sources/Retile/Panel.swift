@@ -13,6 +13,7 @@ final class Model {
     /// A mistake in one of the shared files, for the panel to point out.
     var fileError: String?
     var focusing = false
+    var scratching = false
     var workspaces: [Workspace] = []
     /// The windows on screen when the panel opened.
     var current: [SavedDisplay] = []
@@ -74,11 +75,17 @@ struct Panel: View {
             .accessibilityLabel("Retile Active Space")
             appMenu
         }
-        Toggle(isOn: Binding(get: { model.focusing }, set: { _ in app.dismissPanel { app.toggleFocus() } })) {
-            SwitchLabel(title: "Focus", detail: shortcuts.focus.symbols.joined(), symbol: "square.inset.filled")
+        HStack(spacing: 8) {
+            Toggle(isOn: Binding(get: { model.focusing }, set: { _ in app.dismissPanel { app.toggleFocus() } })) {
+                SwitchLabel(title: "Focus", detail: shortcuts.focus.symbols.joined(), symbol: "square.inset.filled")
+            }
+            .onHover { point($0, .focus) }
+            .accessibilityLabel("Focus on current window")
+            Toggle(isOn: Binding(get: { model.scratching }, set: { _ in app.dismissPanel { app.toggleScratch() } })) {
+                SwitchLabel(title: "Scratch Screen", detail: model.config.scratchApps.isEmpty ? "Choose apps…" : shortcuts.scratch.symbols.joined(), symbol: "square.on.square")
+            }
+            .accessibilityLabel("Scratch Screen")
         }
-        .onHover { point($0, .focus) }
-        .accessibilityLabel("Focus on current window")
         .toggleStyle(TileSwitch())
         Moves(shortcuts: shortcuts, pointed: pointed, point: point) { placement in
             // You rarely want just one step of these, so the panel stays for the next.

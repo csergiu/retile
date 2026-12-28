@@ -44,6 +44,32 @@ struct SettingsView: View {
                     }
                 }
             }
+            Section("Scratch screen") {
+                LabeledContent {
+                    Menu("Add App") {
+                        ForEach(app.appsForScratch, id: \.id) { other in Button(other.name) { app.addScratchApp(other.id) } }
+                        Divider()
+                        Button("Choose…") { app.chooseScratchApp() }
+                    }
+                    .fixedSize()
+                } label: {
+                    Text("Apps")
+                    Text("\(model.config.shortcuts.scratch.symbols.joined()) brings them up over your windows.")
+                }
+                if !model.config.scratchApps.isEmpty {
+                    LabeledContent {
+                        HStack(spacing: 8) {
+                            Text("Tile them").foregroundStyle(.primary)
+                            Toggle("Tile them", isOn: Binding(get: { model.config.tileScratch }, set: { app.setTileScratch($0) })).labelsHidden().toggleStyle(.switch).controlSize(.mini)
+                        }
+                    } label: {
+                        LazyVGrid(columns: Array(repeating: GridItem(.fixed(38), spacing: 8), count: 6), alignment: .leading, spacing: 8) {
+                            ForEach(model.config.scratchApps, id: \.self) { id in ScratchApp(id: id) { app.removeScratchApp(id) } }
+                        }
+                        .frame(width: 6 * 38 + 5 * 8)
+                    }
+                }
+            }
             Section("Windows") {
                 LabeledContent("Gap between windows") {
                     value("\(Int(gap ?? model.config.gap)) pt") {
@@ -55,8 +81,6 @@ struct SettingsView: View {
                         .accessibilityLabel("Gap between windows")
                     }
                 }
-            }
-            Section {
                 Toggle(isOn: Binding(get: { model.config.dimOtherWindows }, set: { app.setDimming($0) })) {
                     Text("Dim other windows")
                     Text("Darkens everything except the window you’re using.")
@@ -85,6 +109,7 @@ struct SettingsView: View {
         .fixedSize()
         .animation(.default, value: model.config.focusStyle)
         .animation(.default, value: model.config.dimOtherWindows)
+        .animation(.default, value: model.config.scratchApps)
     }
 
     private var shownDim: Double { dim ?? model.config.dimAmount }
@@ -100,6 +125,35 @@ struct SettingsView: View {
             control().frame(width: 170)
             Text(text).monospacedDigit().foregroundStyle(.secondary).frame(width: 42, alignment: .trailing)
         }
+    }
+}
+
+/// An app on the scratch screen. Pointing at it shows the button that takes it off.
+private struct ScratchApp: View {
+    let id: String
+    let remove: () -> Void
+    @State private var hovering = false
+
+    private var name: String {
+        NSWorkspace.shared.urlForApplication(withBundleIdentifier: id).map { FileManager.default.displayName(atPath: $0.path) } ?? id
+    }
+
+    var body: some View {
+        Button(action: remove) {
+            Group {
+                if let icon = AppIcons.icon(for: id) { Image(nsImage: icon).resizable() } else { Image(systemName: "questionmark.app.dashed").resizable().padding(4).foregroundStyle(.secondary) }
+            }
+            .frame(width: 38, height: 38)
+            .overlay(alignment: .topTrailing) {
+                Image(systemName: "xmark.circle.fill").symbolRenderingMode(.palette).foregroundStyle(.white, .gray)
+                    .offset(x: 3, y: -3).opacity(hovering ? 1 : 0)
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help("Remove \(name)")
+        .accessibilityLabel("Remove \(name)")
     }
 }
 

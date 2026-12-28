@@ -24,6 +24,7 @@ final class Tiler {
             }
             dimmer.opacity = config.dimAmount
             if config.dimOtherWindows != oldValue.dimOtherWindows { updateDimming() }
+            scratch.config = config
         }
     }
 
@@ -51,6 +52,7 @@ final class Tiler {
     }
 
     var isFocusing: Bool { focusing != nil }
+    private(set) lazy var scratch = Scratch { [weak self] in self?.place($0, $1, on: $2) }
     var onFocusChange: () -> Void = {}
 
     /// Called often, whenever windows open, close, move or change tiles.
@@ -83,12 +85,14 @@ final class Tiler {
     func start() {
         observer = WindowObserver(onChange: { [weak self] in
             self?.updateDimming() // right away, so it keeps up with you
+            self?.scratch.update()
             self?.scheduleSync()
         }, onMove: { [weak self] in self?.onLayoutChange() })
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
             if let window = self.focusing?.window { self.stage.rebuild(behind: window.id) }
             if let id = self.currentWindow { self.dimmer.rebuild(behind: id) }
+            self.scratch.displaysChanged()
             self.scheduleSync()
         }
         StandIn.warmUp()
@@ -102,6 +106,7 @@ final class Tiler {
     /// Puts every window on the active Space back in a tile. A window dragged onto another tile takes it.
     @discardableResult
     func retile() -> Bool {
+        if scratch.isOpen { scratch.tile(); return true }
         if leavingFocus(then: { [weak self] in self?.retile() }) { return true }
         reload = nil
         let (snapshot, displays) = sync(moving: false)
@@ -189,6 +194,9 @@ final class Tiler {
 
     func reload(_ workspace: Workspace) {
         if leavingFocus(then: { [weak self] in self?.reload(workspace) }) { return }
+        // Scratch apps have a place of their own now, even if they were saved here before.
+        var workspace = workspace
+        for i in workspace.displays.indices { workspace.displays[i].windows.removeAll { config.scratchApps.contains($0.bundleID) } }
         let displays = Display.all()
         guard let main = displays.first else { return }
         let targets = workspace.displays.enumerated().map { i, saved in
@@ -207,7 +215,7 @@ final class Tiler {
             let missing = saved.count - (visible[bundleID]?.count ?? 0)
             guard missing > 0 else { continue }
             guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first else {
-                open(bundleID); continue
+                WindowSystem.open(bundleID); continue
             }
             app.unhide()
             let windows: [AXUIElement] = AXUIElement.app(app.processIdentifier).value(kAXWindowsAttribute) ?? []
@@ -220,7 +228,7 @@ final class Tiler {
 
             // Reopening an app with no windows makes one. If its windows are on another Space,
             // reopening would switch you there. It gets a new one here instead, from askAgain.
-            if windows.isEmpty && !hasWindowsElsewhere(app) { open(bundleID) }
+            if windows.isEmpty && !hasWindowsElsewhere(app) { WindowSystem.open(bundleID) }
         }
     }
 
@@ -235,7 +243,7 @@ final class Tiler {
             guard Date().timeIntervalSince(max(current.began, started)) > (isEmpty || started > current.began ? 5 : 2) else { continue }
 
             current.askedAgain.insert(bundleID)
-            if isEmpty { open(bundleID); continue }
+            if isEmpty { WindowSystem.open(bundleID); continue }
             let total = current.workspace.displays.flatMap(\.windows).filter { $0.bundleID == bundleID }.count
             guard here < total, let command = WindowSystem.newWindowCommand(of: app) else { continue }
             for _ in 0..<min(saved.count, total - here) { AXUIElementPerformAction(command, kAXPressAction as CFString) }
@@ -267,13 +275,6 @@ final class Tiler {
             let on = Spaces.containing(window.id)
             return on.count == 1 && on.isDisjoint(with: showing)
         }
-    }
-
-    private func open(_ bundleID: String) {
-        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return }
-        let configuration = NSWorkspace.OpenConfiguration()
-        configuration.activates = false
-        NSWorkspace.shared.openApplication(at: url, configuration: configuration)
     }
 
     /// Switches to a window.
@@ -322,8 +323,8 @@ final class Tiler {
 
     /// Keeps the dimming right behind the window in use.
     private func updateDimming() {
-        // Focus has its own stage.
-        guard observer != nil, config.dimOtherWindows, focusing == nil, returning == nil else { return dimmer.hide(duration: 0.2) }
+        // Focus has its own stage, and the scratch screen its own backdrop.
+        guard observer != nil, config.dimOtherWindows, !scratch.isOpen, focusing == nil, returning == nil else { return dimmer.hide(duration: 0.2) }
         guard let front = NSWorkspace.shared.frontmostApplication else { return }
         if let window = WindowSystem.focusedWindow(), let id = window.windowID, window.value("AXFullScreen") != true {
             dimmer.show(behind: id, duration: 0.2)
@@ -334,12 +335,28 @@ final class Tiler {
         }
     }
 
+    // MARK: Scratch screen
+
+    /// Brings the scratch screen up over everything, or puts it away. Returns false where it can't show.
+    func toggleScratch() -> Bool {
+        if scratch.isOpen { scratch.close(); return true }
+        // Other apps' windows can't join a full-screen Space.
+        guard let display = activeDisplay(Display.all()), !Spaces.isFullScreen(display.space) else { return false }
+        scratch.open(on: display)
+        updateDimming()
+        return true
+    }
+
+    /// Its windows may have changed, so watch the new ones too.
+    func followScratch() { scheduleSync() }
+
     // MARK: Focus
 
     /// Centres the current window, or fills the screen with it, and hides the rest, or puts everything back.
     /// Returns false when there is no window to focus on.
     @discardableResult
     func toggleFocus(on id: CGWindowID? = nil) -> Bool {
+        if leavingScratch(then: { [weak self] in self?.toggleFocus(on: id) }) { return true }
         if focusing != nil { endFocus(); return true }
         if returning != nil { returning!.then = { [weak self] in self?.toggleFocus(on: id) }; return true }
 
@@ -546,8 +563,17 @@ final class Tiler {
         current.then()
     }
 
+    /// Puts the scratch screen away, then runs `action` on the windows behind it.
+    private func leavingScratch(then action: @escaping () -> Void) -> Bool {
+        guard scratch.isOpen else { return false }
+        scratch.close()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: action) // the app you were in takes a moment to come back
+        return true
+    }
+
     /// Runs `action` once Focus is over and the windows are back. Returns false if there is nothing to wait for.
     private func leavingFocus(then action: @escaping () -> Void) -> Bool {
+        if leavingScratch(then: action) { return true }
         if focusing != nil { endFocus(then: action); return true }
         if returning != nil { returning!.then = action; return true }
         return false
@@ -582,7 +608,7 @@ final class Tiler {
     @discardableResult
     private func sync(moving: Bool = true) -> (WindowSystem.Snapshot, [Display]) {
         let snapshot = WindowSystem.snapshot(), displays = Display.all()
-        observer?.watchForClose(snapshot.windows)
+        observer?.watchForClose(snapshot.windows + scratch.windows)
         defer { noteFocus(); onLayoutChange() }
         // Hidden windows are not closed ones: leave every layout alone until they are back.
         if focusing != nil { checkFocus(); return (snapshot, displays) }

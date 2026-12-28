@@ -61,7 +61,10 @@ A list. The first nine reload with the `reloadWorkspace` shortcut and their posi
 - `focusStyle`: `centered` for a window in the middle, or `fullScreen` to fill the screen inside the gap.
 - `focusWidth` and `focusHeight`: size of the centered window as shares of the display inside the gap, from 0.2 to 1.
   `null` is automatic: about 1700 points wide but at most 90% of the display, and 95% tall.
-- `shortcuts`: `retile`, `focus`, `saveWorkspace` and `reloadWorkspace`. Join `ctrl`, `alt`, `shift` or `cmd` to a key
+- `scratchApps`: bundle IDs of the apps on the scratch screen, an overlay the user brings up over their windows. The first gets
+  the largest tile. These apps are hidden the rest of the time, and are left out of `layout.json` and workspaces.
+- `tileScratch`: tile those apps each time. Otherwise they appear where the user left them.
+- `shortcuts`: `retile`, `focus`, `scratch`, `saveWorkspace` and `reloadWorkspace`. Join `ctrl`, `alt`, `shift` or `cmd` to a key
   with `+`, like `ctrl+alt+cmd+t`. For one side only, use `leftalt`, `rightalt`, `leftcmd` or `rightcmd`. `reloadWorkspace` must end in `1`; workspaces 2 to 9 follow from it.
   The rest, from `leftHalf` to `restore`, move the current window. Set one of those to `null` for no shortcut.
 

@@ -51,6 +51,14 @@ public struct Layout<ID: Hashable & Codable>: Equatable {
 
     public init(root: Node<ID>? = nil) { self.root = root }
 
+    /// Shares an area out evenly. Where tiles can't all be the same size, the first windows get the largest.
+    public init(sharing ids: [ID], in rect: CGRect) {
+        for (i, id) in ids.enumerated() {
+            let tiles = tiles(in: rect), largest = tiles.values.map(\.area).max() ?? 0
+            insert(id, near: ids[..<i].last { tiles[$0]!.area > largest * 0.99 }, in: rect)
+        }
+    }
+
     public var ids: [ID] { root?.ids ?? [] }
 
     public func tiles(in rect: CGRect) -> [ID: CGRect] { root?.tiles(in: rect) ?? [:] }

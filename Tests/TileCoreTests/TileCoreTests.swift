@@ -94,6 +94,28 @@ final class TileCoreTests: XCTestCase {
     /// A display without its menu bar.
     func display(_ width: CGFloat, _ height: CGFloat, bar: CGFloat = 25) -> CGRect { CGRect(x: 0, y: bar, width: width, height: height - bar) }
 
+    func testScratchScreenSharesItsAreaWithTheFirstAppLargest() {
+        let usable = CGRect(x: 0, y: 31, width: 3440, height: 1409), c = Config()
+        XCTAssertEqual(c.scratchArea(windows: 1, in: usable).width, 1300) // not stretched across a wide display
+        XCTAssertEqual(c.scratchArea(windows: 2, in: usable).midX, usable.midX)
+        let area = c.scratchArea(windows: 4, in: usable)
+        XCTAssertTrue(usable.contains(area)); XCTAssertEqual(area.width, 3440 * 0.92, accuracy: 0.01)
+        let laptop = CGRect(x: 0, y: 38, width: 1512, height: 944)
+        XCTAssertEqual(c.scratchArea(windows: 1, in: laptop).width, 1300); XCTAssertEqual(c.scratchArea(windows: 3, in: laptop).width, 1512 * 0.92, accuracy: 0.01)
+
+        let three = Layout(sharing: [1, 2, 3], in: area).tiles(in: area)
+        XCTAssertGreaterThan(three[1]!.area, three[2]!.area * 1.9); XCTAssertEqual(three[2]!.area, three[3]!.area, accuracy: area.area * 0.01)
+        let four = Layout(sharing: [1, 2, 3, 4], in: area).tiles(in: area).values.map(\.area)
+        XCTAssertEqual(four.max()!, four.min()!, accuracy: area.area * 0.01)
+    }
+
+    func testScratchSettings() throws {
+        let c = try JSONDecoder().decode(Config.self, from: Data(#"{"scratchApps":["com.apple.Music"],"tileScratch":false}"#.utf8))
+        XCTAssertEqual(c.scratchApps, ["com.apple.Music"]); XCTAssertFalse(c.tileScratch); XCTAssertEqual(c.shortcuts.scratch.text, "rightcmd+s")
+        XCTAssertEqual(try JSONDecoder().decode(Config.self, from: JSONEncoder().encode(c)), c)
+        XCTAssertTrue(message(#"{"scratchApps":["a","a"]}"#) { try JSONDecoder().decode(Config.self, from: $0) }.contains("twice"))
+    }
+
     /// Settings files from before automatic tiling was removed still work, and lose the old setting when next written.
     func testOldTilingSettingIsIgnored() throws {
         let c = try JSONDecoder().decode(Config.self, from: Data(#"{"tileAutomatically":true,"gap":12}"#.utf8))

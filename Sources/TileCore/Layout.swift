@@ -61,11 +61,14 @@ public struct Layout<ID: Hashable & Codable>: Equatable {
 
     public var ids: [ID] { root?.ids ?? [] }
 
-    public func tiles(in rect: CGRect) -> [ID: CGRect] { root?.tiles(in: rect) ?? [:] }
+    public func tiles(in rect: CGRect, style: TilingStyle = .split) -> [ID: CGRect] {
+        guard style != .split else { return root?.tiles(in: rect) ?? [:] }
+        return Dictionary(uniqueKeysWithValues: zip(ids, style.tiles(ids.count, in: rect)))
+    }
 
     /// Window frames: tiles with an even gap between them and around the edge.
-    public func frames(in rect: CGRect, gap: CGFloat) -> [ID: CGRect] {
-        tiles(in: rect.insetBy(dx: gap / 2, dy: gap / 2)).mapValues { $0.insetBy(dx: gap / 2, dy: gap / 2) }
+    public func frames(in rect: CGRect, gap: CGFloat, style: TilingStyle = .split) -> [ID: CGRect] {
+        tiles(in: rect.insetBy(dx: gap / 2, dy: gap / 2), style: style).mapValues { $0.insetBy(dx: gap / 2, dy: gap / 2) }
     }
 
     /// Splits the tile of `neighbour`, or the largest tile when there is no usable neighbour.
@@ -90,17 +93,19 @@ public struct Layout<ID: Hashable & Codable>: Equatable {
 
     /// Lets windows keep the places they were dragged to: a window whose centre sits in another
     /// tile trades places with that tile's window. The furthest-moved windows go first.
-    public mutating func adopt(centres: [ID: CGPoint], in rect: CGRect) {
-        let start = tiles(in: rect)
-        let moved = ids
+    /// `main` gets the first tile, wherever anything is.
+    public mutating func adopt(centres: [ID: CGPoint], in rect: CGRect, style: TilingStyle = .split, main: ID? = nil) {
+        if let main, let first = ids.first, first != main, ids.contains(main) { swap(first, main) }
+        let start = tiles(in: rect, style: style), others = ids.filter { $0 != main }
+        let moved = others
             .compactMap { id in centres[id].map { (id, $0, $0.distance(to: start[id]!.centre)) } }
             .filter { !start[$0.0]!.contains($0.1) } // the rest only move if someone takes their tile
             .sorted { $0.2 > $1.2 }
         for (id, centre, _) in moved {
-            let now = tiles(in: rect)
+            let now = tiles(in: rect, style: style)
             if now[id]!.contains(centre) { continue }
-            let target = ids.first { now[$0]!.contains(centre) }
-                ?? ids.min { now[$0]!.centre.distance(to: centre) < now[$1]!.centre.distance(to: centre) }!
+            let target = others.first { now[$0]!.contains(centre) }
+                ?? others.min { now[$0]!.centre.distance(to: centre) < now[$1]!.centre.distance(to: centre) }!
             if target != id { swap(id, target) }
         }
     }

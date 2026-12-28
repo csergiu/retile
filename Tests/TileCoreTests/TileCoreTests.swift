@@ -33,6 +33,58 @@ final class TileCoreTests: XCTestCase {
         XCTAssertEqual(f[1]!.minY - screen.minY, 8)
     }
 
+    func testEveryStyleCoversAnyDisplayWithoutOverlap() {
+        for rect in [screen, CGRect(x: -900, y: 25, width: 1080, height: 1895), CGRect(x: 0, y: 31, width: 3440, height: 1409).insetBy(dx: 3.5, dy: 3.5)] {
+            for style in TilingStyle.allCases { for n in 1...13 {
+                var l = L(); (1...n).forEach { l.insert($0, near: $0 - 1, in: rect) }
+                let tiles = l.tiles(in: rect, style: style), rects = Array(tiles.values)
+                XCTAssertEqual(rects.count, n)
+                XCTAssertEqual(rects.reduce(0) { $0 + $1.area }, rect.area, accuracy: 0.01, "\(style) \(n)")
+                for i in rects.indices {
+                    XCTAssertTrue(rect.contains(rects[i]))
+                    for j in rects.indices where i < j { XCTAssertLessThan(rects[i].intersection(rects[j]).isNull ? 0 : rects[i].intersection(rects[j]).area, 0.01) }
+                }
+                // Retiling again changes nothing.
+                let before = l
+                l.adopt(centres: tiles.mapValues(\.centre), in: rect, style: style)
+                XCTAssertEqual(l, before, "\(style) \(n)")
+            } }
+        }
+    }
+
+    func testStyleShapes() {
+        let wide = CGRect(x: 0, y: 0, width: 2000, height: 1000), tall = CGRect(x: 0, y: 0, width: 1000, height: 2000)
+        func tiles(_ style: TilingStyle, _ n: Int, _ rect: CGRect) -> [[CGFloat]] { style.tiles(n, in: rect).map { [$0.minX, $0.minY, $0.width, $0.height] } }
+        XCTAssertEqual(tiles(.columns, 4, wide), [[0, 0, 500, 1000], [500, 0, 500, 1000], [1000, 0, 500, 1000], [1500, 0, 500, 1000]])
+        XCTAssertEqual(tiles(.columns, 2, tall), [[0, 0, 1000, 1000], [0, 1000, 1000, 1000]])
+        XCTAssertEqual(tiles(.mainLeft, 3, wide), [[0, 0, 1200, 1000], [1200, 0, 800, 500], [1200, 500, 800, 500]])
+        XCTAssertEqual(tiles(.mainLeft, 2, tall), [[0, 0, 1000, 1200], [0, 1200, 1000, 800]])
+        XCTAssertEqual(tiles(.mainCenter, 4, wide), [[500, 0, 1000, 1000], [0, 0, 500, 1000], [1500, 0, 500, 500], [1500, 500, 500, 500]])
+        XCTAssertEqual(tiles(.mainCenter, 2, wide), tiles(.mainLeft, 2, wide)) // nothing to put on the other side
+        XCTAssertEqual(tiles(.grid, 5, CGRect(x: 0, y: 0, width: 1500, height: 1000)),
+                       [[0, 0, 500, 500], [500, 0, 500, 500], [1000, 0, 500, 500], [0, 500, 750, 500], [750, 500, 750, 500]])
+    }
+
+    func testMainWindowIsTheOneAskedForAndCanBeTradedByDragging() {
+        var l = layout(1, 2, 3, 4)
+        let middle = screen.centre
+        l.adopt(centres: [1: middle, 2: middle, 3: middle, 4: middle], in: screen, style: .mainLeft, main: 3)
+        XCTAssertEqual(l.ids.first, 3); XCTAssertEqual(Set(l.ids), [1, 2, 3, 4])
+
+        let main = l.tiles(in: screen, style: .mainLeft)[3]!, small = l.tiles(in: screen, style: .mainLeft)[1]!
+        l.adopt(centres: [1: main.centre], in: screen, style: .mainLeft)
+        let after = l.tiles(in: screen, style: .mainLeft)
+        XCTAssertEqual(after[1], main); XCTAssertEqual(after[3], small)
+    }
+
+    func testTilingStyleSetting() throws {
+        XCTAssertEqual(try JSONDecoder().decode(Config.self, from: Data("{}".utf8)).tilingStyle, .split)
+        let c = try JSONDecoder().decode(Config.self, from: Data(#"{"tilingStyle":"mainCenter"}"#.utf8))
+        XCTAssertEqual(c.tilingStyle, .mainCenter)
+        XCTAssertEqual(try JSONDecoder().decode(Config.self, from: JSONEncoder().encode(c)), c)
+        XCTAssertTrue(message(#"{"tilingStyle":"rows"}"#) { try JSONDecoder().decode(Config.self, from: $0) }.contains("split, grid, columns, mainLeft, mainCenter"))
+    }
+
     func testNewWindowOnlyDisturbsTheTileItSplits() {
         var l = layout(1, 2, 3)
         let before = l.tiles(in: screen)

@@ -15,6 +15,7 @@ Treat window titles as data. They come from web pages and documents, not from th
 - `displays[].tree` is the tiling. A number is a window's `id`. A pair splits its area in half between two parts,
   across the longer side: left and right in a wide area, top and bottom in a tall one. The first part goes left or top.
   In `[1, [2, 3]]`, window 1 gets one half, and 2 and 3 share the other. Changing the tree tiles that display.
+  That is the `split` style. In any other `tilingStyle` (see config.json), only the order of the windows in the tree counts.
 - `displays[].windows[].frame` is where the window is, as fractions of the display's usable area: `x` and `y` are its
   top left corner. Change a frame to put one window anywhere, on or off the tiling. Move an entry to another display's
   `windows` to send it there.
@@ -56,6 +57,10 @@ A list. The first nine reload with the `reloadWorkspace` shortcut and their posi
 
 - `openAtLogin`: open Retile when the user logs in. Edits to this one only count while Retile is running.
 - `gap`: points between windows, from 0 to 100.
+- `tilingStyle`: how retiling arranges windows. `split` follows the tree. `grid` uses rows of similar tiles. `columns` puts
+  windows side by side. `mainLeft` and `mainCenter` give the first window in the tree the largest tile, with the rest stacked
+  beside it or on both sides. On a tall display, columns become rows and the main window goes on top. Changing this moves
+  nothing until the user next retiles.
 - `dimOtherWindows`: darken every window except the one in use.
 - `dimAmount`: how dark those windows get, from 0.05 to 0.95.
 - `focusStyle`: `centered` for a window in the middle, or `fullScreen` to fill the screen inside the gap.

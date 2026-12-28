@@ -3,7 +3,7 @@ import TileCore
 
 /// Something in the panel you can point at to see what it would do.
 enum Pointed: Equatable {
-    case retile, focus, move(Placement)
+    case retile(TilingStyle), focus, move(Placement)
 }
 
 /// The displays as they are now, in the icon's colours, with the current window in marigold.
@@ -72,8 +72,8 @@ struct Wall: View {
     private func destination(of window: SavedWindow, on screen: Model.Screen) -> CGRect {
         let usable = CGRect(origin: .zero, size: screen.size), isCurrent = window.id == model.currentWindow
         switch pointed {
-        case .retile:
-            return screen.isActive ? model.retiled[window.id] ?? window.frame : window.frame
+        case .retile(let style):
+            return screen.isActive ? model.retiled[style]?[window.id] ?? window.frame : window.frame
         case .focus where isCurrent && !model.focusing:
             return model.config.focusFrame(in: usable).relative(to: usable)
         case .move(.restore) where isCurrent:

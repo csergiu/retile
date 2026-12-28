@@ -42,7 +42,7 @@ then lets go. Drag things around, resize them, pile them up, and press one short
 ## The app
 
 <p align="center">
-  <img src="docs/images/panel.png" alt="Retile's menu bar panel: a miniature of the screen, the Retile, Focus and Scratch Screen buttons, a grid of window moves, and two saved workspaces" width="374">
+  <img src="docs/images/panel.png" alt="Retile's menu bar panel: a miniature of the screen, the Retile button with five ways to tile, the Focus and Scratch Screen buttons, a grid of window moves, and two saved workspaces" width="374">
   &nbsp;&nbsp;
   <img src="docs/images/settings.png" alt="Retile's settings: the Focus style, size and shortcut, the apps on the scratch screen, the gap between windows, dimming, and opening at login" width="374">
 </p>
@@ -52,6 +52,8 @@ or click a window to jump to it.
 
 - **Tiling.** Windows share the whole screen, with a gap you choose. Drop a window on another one's tile before you
   retile and the two swap.
+- **Five ways to tile.** Split, grid, columns, or one main window on the left or in the center with the rest beside it.
+  Point at one in the panel to see your own windows in it, click to use it, and the shortcut sticks with it.
 - **Focus.** The window glides to the center at a comfortable size for your display. Pick your own size, or fill the screen.
 - **Scratch screen.** An overlay for apps you only dip into, like music and mail. It comes up over whatever you're doing, on
   any space, already tiled. Press the shortcut again, click outside or switch apps, and it's gone.
@@ -151,7 +153,7 @@ Sign with a Developer ID before you distribute the app.
 
 | Path | What's there |
 | --- | --- |
-| `Sources/TileCore` | The tiling tree, workspace matching and file formats. No window access, and unit tested. |
+| `Sources/TileCore` | The tiling tree and styles, workspace matching and file formats. No window access, and unit tested. |
 | `Sources/Retile` | The app. `Tiler` decides what moves, `WindowSystem` moves it, and `SharedFolder` syncs the files. |
 | `Sources/Fixture` | The test windows. |
 | `Resources` | The app icon, which opens in Icon Composer, and `Info.plist`. |

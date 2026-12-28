@@ -7,6 +7,8 @@ public struct Config: Codable, Equatable {
     public var openAtLogin = false
     /// Points between windows and around the edge.
     public var gap: CGFloat = 8
+    /// How retiling arranges windows.
+    public var tilingStyle = TilingStyle.split
     /// Darkens every window but the one in use.
     public var dimOtherWindows = false
     /// How dark they get: 0.38 is 38% black.
@@ -24,7 +26,7 @@ public struct Config: Codable, Equatable {
     public init() {}
 
     enum CodingKeys: String, CodingKey, CaseIterable {
-        case openAtLogin, gap, dimOtherWindows, dimAmount, focusStyle, focusWidth, focusHeight, scratchApps, tileScratch, shortcuts
+        case openAtLogin, gap, tilingStyle, dimOtherWindows, dimAmount, focusStyle, focusWidth, focusHeight, scratchApps, tileScratch, shortcuts
     }
 
     public init(from decoder: Decoder) throws {
@@ -32,6 +34,12 @@ public struct Config: Codable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         openAtLogin = try c.decodeIfPresent(Bool.self, forKey: .openAtLogin) ?? openAtLogin
         gap = try c.decodeIfPresent(CGFloat.self, forKey: .gap) ?? gap
+        if let style = try c.decodeIfPresent(String.self, forKey: .tilingStyle) {
+            guard let known = TilingStyle(rawValue: style) else {
+                throw FileError("\"tilingStyle\" should be one of \(TilingStyle.allCases.map(\.rawValue).joined(separator: ", ")).")
+            }
+            tilingStyle = known
+        }
         dimOtherWindows = try c.decodeIfPresent(Bool.self, forKey: .dimOtherWindows) ?? dimOtherWindows
         dimAmount = try c.decodeIfPresent(CGFloat.self, forKey: .dimAmount) ?? dimAmount
         guard (0.05...0.95).contains(dimAmount) else { throw FileError("\"dimAmount\" should be from 0.05 to 0.95, where 0.38 is 38% darker.") }
@@ -58,6 +66,7 @@ public struct Config: Codable, Equatable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(openAtLogin, forKey: .openAtLogin)
         try c.encode(gap, forKey: .gap)
+        try c.encode(tilingStyle, forKey: .tilingStyle)
         try c.encode(dimOtherWindows, forKey: .dimOtherWindows)
         try c.encode(dimAmount, forKey: .dimAmount)
         try c.encode(focusStyle, forKey: .focusStyle)

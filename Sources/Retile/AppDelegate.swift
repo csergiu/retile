@@ -155,7 +155,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         model.current = tiler.capture(name: "").displays
         model.currentWindow = tiler.currentWindow.map(Int.init)
         model.stacking = tiler.stacking
-        model.retiled = tiler.retilePreview()
+        model.retiled = tiler.retilePreviews()
         model.restored = tiler.currentWindow.flatMap(tiler.restorePreview)
         let active = model.current.first { $0.windows.contains { $0.id == model.currentWindow } }?.displayID
         model.screens = Display.all().map { .init(id: $0.id, size: $0.usable.size, isActive: active == nil || $0.id == active) }
@@ -273,6 +273,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     func retile() {
         if let demo = model.demo?.retile, guide?.isKeyWindow == true { return demo() }
         if !tiler.retile() { NSSound.beep() } // full-screen Spaces have nothing to tile
+    }
+
+    /// Switches to a style and shows it at once.
+    func retile(in style: TilingStyle) {
+        changeSetting { $0.tilingStyle = style }
+        retile()
     }
 
     func toggleFocus() {

@@ -62,6 +62,10 @@ final class Tiler {
     var onIncompleteReload: (_ workspace: String, _ reasons: [String]) -> Void = { _, _ in }
 
     private var layouts: [SpaceKey: TileCore.Layout<CGWindowID>] = [:]
+    /// The style each Space was last retiled in.
+    private var styles: [SpaceKey: TilingStyle] = [:]
+    /// The centre of each window when it turned up or was last retiled, to tell which ones you moved since.
+    private var resting: [CGWindowID: CGPoint] = [:]
     private var owners: [CGWindowID: pid_t] = [:]
     private var focus: [CGWindowID] = []
     private var focusing: Focus?
@@ -110,12 +114,31 @@ final class Tiler {
         if leavingFocus(then: { [weak self] in self?.retile() }) { return true }
         reload = nil
         let (snapshot, displays) = sync(moving: false)
-        guard let display = activeDisplay(displays), !Spaces.isFullScreen(display.space), var layout = layouts[display.key] else { return false }
-        let windows = snapshot.windows.filter { layout.ids.contains($0.id) }
-        layout.adopt(centres: Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0.frame.centre) }), in: display.usable)
-        layouts[display.key] = layout
-        place(layout.frames(in: display.usable, gap: config.gap), windows, on: display)
+        guard let display = activeDisplay(displays), !Spaces.isFullScreen(display.space), let layout = layouts[display.key] else { return false }
+        tile(arranged(layout, snapshot.windows, on: display, config.tilingStyle), snapshot.windows, on: display)
         return true
+    }
+
+    /// The layout once windows have traded places with the ones they were dropped on.
+    private func arranged(_ layout: TileCore.Layout<CGWindowID>, _ windows: [Window], on display: Display, _ style: TilingStyle) -> TileCore.Layout<CGWindowID> {
+        var layout = layout, windows = windows.filter { layout.ids.contains($0.id) }, main: CGWindowID?
+        if style != .split, styles[display.key] == style {
+            // The order says who goes where, and only windows you moved can change it. A new window
+            // stays next to the one you were using, instead of taking the main tile by opening over it.
+            windows.removeAll { resting[$0.id] == $0.frame.centre }
+        } else if style.hasMain, let first = layout.ids.first, let tile = layout.frames(in: display.usable, gap: config.gap, style: style)[first] {
+            // The first time, the window you're using gets the main tile, unless one already fills it.
+            main = windows.first { $0.frame.isClose(to: tile) }?.id ?? focus.first(where: layout.ids.contains)
+        }
+        layout.adopt(centres: Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0.frame.centre) }), in: display.usable, style: style, main: main)
+        return layout
+    }
+
+    private func tile(_ layout: TileCore.Layout<CGWindowID>, _ windows: [Window], on display: Display) {
+        layouts[display.key] = layout
+        styles[display.key] = config.tilingStyle
+        let placed = place(layout.frames(in: display.usable, gap: config.gap, style: config.tilingStyle), windows, on: display)
+        for (id, frame) in placed { resting[id] = frame.centre }
     }
 
     func capture(name: String) -> Workspace {
@@ -135,15 +158,16 @@ final class Tiler {
         return focus.first(where: frontToBack.contains) ?? frontToBack.first { owners[$0] != nil }
     }
 
-    /// Where windows would go on retiling now, as fractions of their display.
-    func retilePreview() -> [Int: CGRect] {
-        let windows = WindowSystem.snapshot().windows
-        return Display.all().reduce(into: [:]) { result, display in
-            guard var layout = layouts[display.key] else { return }
-            let mine = windows.filter { layout.ids.contains($0.id) }
-            layout.adopt(centres: Dictionary(uniqueKeysWithValues: mine.map { ($0.id, $0.frame.centre) }), in: display.usable)
-            for (id, frame) in layout.frames(in: display.usable, gap: config.gap) { result[Int(id)] = frame.relative(to: display.usable) }
-        }
+    /// Where windows would go on retiling now in each style, as fractions of their display.
+    func retilePreviews() -> [TilingStyle: [Int: CGRect]] {
+        let windows = WindowSystem.snapshot().windows, displays = Display.all()
+        return Dictionary(uniqueKeysWithValues: TilingStyle.allCases.map { style in
+            (style, displays.reduce(into: [:]) { result, display in
+                guard let layout = layouts[display.key] else { return }
+                let frames = arranged(layout, windows, on: display, style).frames(in: display.usable, gap: config.gap, style: style)
+                for (id, frame) in frames { result[Int(id)] = frame.relative(to: display.usable) }
+            })
+        })
     }
 
     /// Where Restore would put a window.
@@ -180,8 +204,7 @@ final class Tiler {
             // A window can only be in one tree, and one left out keeps a place at the end.
             for other in displays where other.key != display.key { layout.ids.forEach { layouts[other.key]?.remove($0) } }
             for id in old where edit.moves[Int(id)].map({ $0.displayID == display.id }) ?? true { layout.insert(id, in: display.usable) }
-            layouts[display.key] = layout
-            place(layout.frames(in: display.usable, gap: config.gap), snapshot.windows, on: display)
+            tile(layout, snapshot.windows, on: display)
         }
         for display in displays {
             let moves = edit.moves.filter { $0.value.displayID == display.id }
@@ -629,10 +652,16 @@ final class Tiler {
             var layout = layouts[display.key] ?? Layout()
             let kept = layout.ids.filter(snapshot.unanswered.contains).map { Layout.Member(id: $0, pid: owners[$0] ?? 0) }
             layout.reconcile(with: windows.map { .init(id: $0.id, pid: $0.pid) } + kept, owners: owners, focus: focus, in: display.usable)
-            if isNew { layout.adopt(centres: Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0.frame.centre) }), in: display.usable) }
+            if isNew {
+                let centres = Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0.frame.centre) })
+                layout.adopt(centres: centres, in: display.usable, style: config.tilingStyle)
+            }
             layouts[display.key] = layout
         }
-        snapshot.windows.forEach { owners[$0.id] = $0.pid }
+        for window in snapshot.windows {
+            owners[window.id] = window.pid
+            if resting[window.id] == nil { resting[window.id] = window.frame.centre }
+        }
         return (snapshot, displays)
     }
 
@@ -681,6 +710,7 @@ final class Tiler {
             }
             for window in members[display.key] ?? [] where !taken.contains(window.id) { layout.insert(window.id, in: display.usable) }
             layouts[display.key] = layout
+            styles[display.key] = nil // the workspace may have been saved in another one
         }
         open.forEach { owners[$0.id] = $0.pid }
 
@@ -713,7 +743,9 @@ final class Tiler {
 
     private var animates: Bool { !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
-    private func place(_ frames: [CGWindowID: CGRect], _ windows: [Window], on display: Display) {
+    /// Returns where the windows ended up, which can differ for ones that limit their size.
+    @discardableResult
+    private func place(_ frames: [CGWindowID: CGRect], _ windows: [Window], on display: Display) -> [CGWindowID: CGRect] {
         var settled: [(Window, CGRect, CGRect)] = []
         for window in windows {
             guard let frame = frames[window.id] else { continue }
@@ -721,7 +753,7 @@ final class Tiler {
             placements[window.id, default: 0] += 1
             if let actual = window.element.frame { settled.append((window, frame, actual)) }
         }
-        guard !settled.isEmpty else { return }
+        guard !settled.isEmpty else { return [:] }
         let placed = placements
         // Apps that have just opened a window sometimes put it back where they remember it. Correct that once.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
@@ -730,5 +762,13 @@ final class Tiler {
                 WindowSystem.setFrame(frame, of: window, within: display.usable)
             }
         }
+        return Dictionary(uniqueKeysWithValues: settled.map { ($0.0.id, $0.2) })
+    }
+}
+
+private extension CGRect {
+    /// Some apps, such as terminals, only come in steps of a few points.
+    func isClose(to other: CGRect) -> Bool {
+        [minX - other.minX, minY - other.minY, maxX - other.maxX, maxY - other.maxY].allSatisfy { abs($0) < 24 }
     }
 }

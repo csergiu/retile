@@ -21,8 +21,8 @@ final class Model {
     var currentWindow: Int?
     /// Windows from front to back.
     var stacking: [Int] = []
-    /// Where each window would go on retiling, and where the current one would go on restoring, as fractions.
-    var retiled: [Int: CGRect] = [:]
+    /// Where each window would go on retiling in each style, and where the current one would go on restoring, as fractions.
+    var retiled: [TilingStyle: [Int: CGRect]] = [:]
     var restored: CGRect?
     struct Screen: Identifiable { let id: String, size: CGSize, isActive: Bool }
     var screens: [Screen] = []
@@ -62,18 +62,31 @@ struct Panel: View {
     // MARK: Actions
 
     @ViewBuilder private var actions: some View {
-        HStack(spacing: 8) {
-            Button { app.dismissPanel { app.retile() } } label: {
-                HStack {
-                    Text("Retile Active Space")
-                    Spacer()
-                    Keys(shortcut: shortcuts.retile, onWall: true)
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                Button { app.dismissPanel { app.retile() } } label: {
+                    HStack {
+                        Text("Retile Active Space")
+                        Spacer()
+                        Keys(shortcut: shortcuts.retile, onWall: true)
+                    }
+                }
+                .buttonStyle(MainButton())
+                .onHover { point($0, .retile(model.config.tilingStyle)) }
+                .accessibilityLabel("Retile Active Space")
+                appMenu
+            }
+            HStack(spacing: 5) {
+                ForEach(TilingStyle.allCases, id: \.self) { style in
+                    let isChosen = style == model.config.tilingStyle
+                    Button { app.dismissPanel { app.retile(in: style) } } label: { StyleIcon(style: style) }
+                        .buttonStyle(TileButton(isOn: isChosen))
+                        .onHover { point($0, .retile(style)) }
+                        .help(style.title)
+                        .accessibilityLabel(style.title)
+                        .accessibilityAddTraits(isChosen ? .isSelected : [])
                 }
             }
-            .buttonStyle(MainButton())
-            .onHover { point($0, .retile) }
-            .accessibilityLabel("Retile Active Space")
-            appMenu
         }
         HStack(spacing: 8) {
             Toggle(isOn: Binding(get: { model.focusing }, set: { _ in app.dismissPanel { app.toggleFocus() } })) {
@@ -324,13 +337,42 @@ private struct PlacementIcon: View {
     }
 }
 
+/// A small display tiled in a style.
+private struct StyleIcon: View {
+    let style: TilingStyle
+    private let size = CGSize(width: 32, height: 20)
+
+    /// As many windows as it takes to tell the styles apart, opened one after another.
+    private var tiles: [CGRect] {
+        let count = [.columns: 3, .mainCenter: 5][style, default: 4]
+        var layout = TileCore.Layout<Int>()
+        for id in 0..<count { layout.insert(id, near: id - 1, in: CGRect(origin: .zero, size: size)) }
+        let frames = layout.tiles(in: CGRect(origin: .zero, size: size), style: style)
+        return layout.ids.compactMap { frames[$0] }
+    }
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(Array(tiles.enumerated()), id: \.offset) { _, tile in
+                RoundedRectangle(cornerRadius: 1.5).opacity(0.8)
+                    .frame(width: tile.width - 1.5, height: tile.height - 1.5)
+                    .offset(x: tile.minX + 0.75, y: tile.minY + 0.75)
+            }
+        }
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
+    }
+}
+
 private struct TileButton: ButtonStyle {
+    /// Cobalt means on.
+    var isOn = false
     @State private var hovering = false
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .frame(maxWidth: .infinity, minHeight: 30)
-            .background(hovering ? Style.marigold.opacity(configuration.isPressed ? 1 : 0.75) : Color.primary.opacity(0.05),
+            .foregroundStyle(isOn && !hovering ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+            .background(hovering ? Style.marigold.opacity(configuration.isPressed ? 1 : 0.75) : isOn ? Style.cobaltLight : Color.primary.opacity(0.05),
                         in: .rect(cornerRadius: 7, style: .continuous))
             .contentShape(.rect)
             .onHover { hovering = $0 }

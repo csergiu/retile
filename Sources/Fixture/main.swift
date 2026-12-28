@@ -1,5 +1,5 @@
 // Plain test windows, driven by commands on stdin:
-//   open <title> | tab <title> <new> | close <title> | min <title> | unmin <title> | focus <title> | move <title> x y w h | space <title> <id> | list | keys (typed since last asked) | slow <ms> | quit
+//   open <title> | tab <title> <new> | close <title> | min <title> | unmin <title> | focus <title> | move <title> x y w h | least <title> w h (smallest size) | space <title> <id> | list | keys (typed since last asked) | slow <ms> | quit
 import AppKit
 
 final class Fixture: NSObject, NSApplicationDelegate, NSWindowDelegate {
@@ -70,6 +70,7 @@ final class Fixture: NSObject, NSApplicationDelegate, NSWindowDelegate {
         case "move":
             let v = c[2...5].map { Double($0)! }, top = NSScreen.screens[0].frame.maxY
             w?.setFrame(NSRect(x: v[0], y: top - v[1] - v[3], width: v[2], height: v[3]), display: true)
+        case "least": w?.contentMinSize = NSSize(width: Double(c[2])!, height: Double(c[3])!)
         case "space": // space <title> <id>: sends its own window to another Space
             typealias Move = @convention(c) (Int32, CFArray, UInt64) -> Void
             typealias Connection = @convention(c) () -> Int32

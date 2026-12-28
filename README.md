@@ -47,8 +47,8 @@ then lets go. Drag things around, resize them, pile them up, and press one short
   <img src="docs/images/settings.png" alt="Retile's settings: the Focus style, size and shortcut, the apps on the scratch screen, the gap between windows, dimming, and opening at login" width="374">
 </p>
 
-Retile lives in the menu bar. Its panel shows your windows in miniature: point at an action to see what it will do,
-or click a window to jump to it.
+Retile lives in the menu bar. Its panel shows your windows in miniature. Point at an action to see what it will do, click
+a window to jump to it, or drag one onto another and the two trade places on screen.
 
 - **Tiling.** Windows share the whole screen, with a gap you choose. Drop a window on another one's tile before you
   retile and the two swap.

@@ -43,7 +43,7 @@ struct Panel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if model.allowed { 
-                Wall(model: model, pointed: pointed, width: width) { id in app.dismissPanel(refocus: false) { app.activate(id) } }
+                Wall(model: model, pointed: pointed, width: width, swap: app.swap) { id in app.dismissPanel(refocus: false) { app.activate(id) } }
              }
             VStack(alignment: .leading, spacing: 16) {
                 if let error = model.fileError { mistake(error) }

@@ -64,8 +64,10 @@ final class Tiler {
     private var layouts: [SpaceKey: TileCore.Layout<CGWindowID>] = [:]
     /// The style each Space was last retiled in.
     private var styles: [SpaceKey: TilingStyle] = [:]
-    /// The centre of each window when it turned up or was last retiled, to tell which ones you moved since.
-    private var resting: [CGWindowID: CGPoint] = [:]
+    /// Where each window was when it turned up or was last tiled, to tell which ones you moved since.
+    private var resting: [CGWindowID: Rest] = [:]
+    /// Some windows can't get as small as their tile.
+    private struct Rest { let frame: CGRect, tile: CGRect }
     private var owners: [CGWindowID: pid_t] = [:]
     private var focus: [CGWindowID] = []
     private var focusing: Focus?
@@ -125,7 +127,7 @@ final class Tiler {
         if style != .split, styles[display.key] == style {
             // The order says who goes where, and only windows you moved can change it. A new window
             // stays next to the one you were using, instead of taking the main tile by opening over it.
-            windows.removeAll { resting[$0.id] == $0.frame.centre }
+            windows.removeAll { resting[$0.id]?.frame.centre == $0.frame.centre }
         } else if style.hasMain, let first = layout.ids.first, let tile = layout.frames(in: display.usable, gap: config.gap, style: style)[first] {
             // The first time, the window you're using gets the main tile, unless one already fills it.
             main = windows.first { $0.frame.isClose(to: tile) }?.id ?? focus.first(where: layout.ids.contains)
@@ -137,8 +139,29 @@ final class Tiler {
     private func tile(_ layout: TileCore.Layout<CGWindowID>, _ windows: [Window], on display: Display) {
         layouts[display.key] = layout
         styles[display.key] = config.tilingStyle
-        let placed = place(layout.frames(in: display.usable, gap: config.gap, style: config.tilingStyle), windows, on: display)
-        for (id, frame) in placed { resting[id] = frame.centre }
+        settle(layout.frames(in: display.usable, gap: config.gap, style: config.tilingStyle), windows, on: display)
+    }
+
+    private func settle(_ tiles: [CGWindowID: CGRect], _ windows: [Window], on display: Display) {
+        for (id, frame) in place(tiles, windows, on: display) { resting[id] = Rest(frame: frame, tile: tiles[id]!) }
+    }
+
+    /// Two windows trade places, on screen and in the tiling. Nothing else moves.
+    /// Returns false if either has gone, or during Focus.
+    func swap(_ a: CGWindowID, _ b: CGWindowID) -> Bool {
+        guard focusing == nil, returning == nil else { return false }
+        let (snapshot, displays) = sync(moving: false)
+        guard let first = snapshot.windows.first(where: { $0.id == a }), let second = snapshot.windows.first(where: { $0.id == b }),
+              let here = displays.owning(first.frame), let there = displays.owning(second.frame) else { return false }
+        reload = nil
+        for key in layouts.keys { layouts[key]?.swap(a, b) } // on two displays, each takes the other's tile
+        func spot(_ window: Window) -> CGRect {
+            resting[window.id].flatMap { $0.frame == window.frame ? $0.tile : nil } ?? window.frame
+        }
+        let from = spot(first), to = spot(second)
+        settle([a: to], [first], on: there)
+        settle([b: from], [second], on: here)
+        return true
     }
 
     func capture(name: String) -> Workspace {
@@ -660,7 +683,7 @@ final class Tiler {
         }
         for window in snapshot.windows {
             owners[window.id] = window.pid
-            if resting[window.id] == nil { resting[window.id] = window.frame.centre }
+            if resting[window.id] == nil { resting[window.id] = Rest(frame: window.frame, tile: window.frame) }
         }
         return (snapshot, displays)
     }

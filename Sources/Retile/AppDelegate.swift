@@ -326,6 +326,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         showCurrent()
     }
 
+    /// Two windows trade places with the panel still open, and the wall shows where they ended up.
+    func swap(_ a: Int, _ b: Int) {
+        if !tiler.swap(CGWindowID(a), CGWindowID(b)) { NSSound.beep() }
+        showCurrent()
+    }
+
     /// Holds a different key with F for Focus.
     func setPowerKey(_ modifier: Shortcut.Modifier) {
         changeSetting {

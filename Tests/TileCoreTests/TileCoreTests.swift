@@ -77,6 +77,14 @@ final class TileCoreTests: XCTestCase {
         XCTAssertEqual(after[1], main); XCTAssertEqual(after[3], small)
     }
 
+    func testSwappingAcrossDisplaysHandsOverTheTile() {
+        var here = layout(1, 2, 3), there = layout(4, 5)
+        let before = here
+        here.swap(2, 5); there.swap(2, 5)
+        XCTAssertEqual(here.tiles(in: screen)[5], before.tiles(in: screen)[2]); XCTAssertEqual(Set(here.ids), [1, 5, 3]); XCTAssertEqual(there.ids, [4, 2])
+        here.swap(1, 3); XCTAssertEqual(here.tiles(in: screen)[1], before.tiles(in: screen)[3])
+    }
+
     func testTilingStyleSetting() throws {
         XCTAssertEqual(try JSONDecoder().decode(Config.self, from: Data("{}".utf8)).tilingStyle, .split)
         let c = try JSONDecoder().decode(Config.self, from: Data(#"{"tilingStyle":"mainCenter"}"#.utf8))

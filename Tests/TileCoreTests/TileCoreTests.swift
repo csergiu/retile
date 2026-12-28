@@ -191,6 +191,7 @@ final class TileCoreTests: XCTestCase {
     func testPowerKeysTellSidesApart() throws {
         let f = 3, left: UInt64 = 0x100008, right: UInt64 = 0x100010
         let focus = Shortcuts().focus
+        XCTAssertEqual(Shortcuts().retile.symbols, ["Right ⌘", "T"])
         XCTAssertEqual(focus.text, "rightcmd+f"); XCTAssertEqual(focus.symbols, ["Right ⌘", "F"]); XCTAssertTrue(focus.hasSide)
         XCTAssertTrue(focus.matches(keyCode: f, flags: right | 0x100)); XCTAssertFalse(focus.matches(keyCode: f, flags: left))
         XCTAssertFalse(focus.matches(keyCode: f, flags: left | right)); XCTAssertFalse(focus.matches(keyCode: f, flags: right | 0x20002))
@@ -257,7 +258,7 @@ final class TileCoreTests: XCTestCase {
         XCTAssertTrue(m(#"{"gap":"4"}"#).contains("Expected a number at gap"), m(#"{"gap":"4"}"#))
         XCTAssertTrue(m(#"{"focusHeight":80}"#).contains("0.2 to 1"))
         XCTAssertTrue(m(#"{"shortcuts":{"focus":"t"}}"#).contains("isn't a shortcut"))
-        XCTAssertTrue(m(#"{"shortcuts":{"focus":"cmd+ctrl+option+t"}}"#).contains("two shortcuts"))
+        XCTAssertTrue(m(#"{"shortcuts":{"focus":"cmd+ctrl+option+s"}}"#).contains("two shortcuts"))
     }
 
     func testLayoutEditsAreFoundByComparison() throws {

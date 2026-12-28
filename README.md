@@ -37,7 +37,7 @@ then lets go. Drag things around, resize them, pile them up, and press one short
 
 | Tile when you want | Focus on one thing | Switch whole setups |
 | --- | --- | --- |
-| ⌃⌥⌘T puts every window in a tile. Nothing moves until you press it. | Right ⌘F centers one window on black and hides the rest. Press it again and everything is back. | Save a layout once, then bring back every app and window in it with one shortcut. |
+| Right ⌘T puts every window in a tile. Nothing moves until you press it. | Right ⌘F centers one window on black and hides the rest. Press it again and everything is back. | Save a layout once, then bring back every app and window in it with one shortcut. |
 
 ## The app
 
@@ -84,7 +84,7 @@ Retile has no network code. Your windows, layouts and settings stay on your Mac.
 
 | Action | Shortcut |
 | --- | --- |
-| Retile the space you're on | ⌃⌥⌘T |
+| Retile the space you're on | Right ⌘T |
 | Focus on and off | Right ⌘F |
 | Save a workspace | ⌃⌥⌘S |
 | Reload workspaces 1 to 9 | ⌃⌥⌘1 to ⌃⌥⌘9 |

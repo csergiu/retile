@@ -88,7 +88,7 @@ public extension Config {
 }
 
 public struct Shortcuts: Codable, Equatable {
-    public var retile = Shortcut("ctrl+alt+cmd+t")!
+    public var retile = Shortcut("rightcmd+t")!
     public var focus = Shortcut("rightcmd+f")!
     public var saveWorkspace = Shortcut("ctrl+alt+cmd+s")!
     /// The first nine workspaces use this with their own number in place of 1.

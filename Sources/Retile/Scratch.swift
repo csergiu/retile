@@ -166,7 +166,7 @@ final class Scratch {
 
     // MARK: Apps
 
-    private func contains(_ app: NSRunningApplication) -> Bool { app.bundleIdentifier.map(config.scratchApps.contains) ?? false }
+    func contains(_ app: NSRunningApplication) -> Bool { app.bundleIdentifier.map(config.scratchApps.contains) ?? false }
     private func running(_ id: String) -> NSRunningApplication? { NSRunningApplication.runningApplications(withBundleIdentifier: id).first }
 
     private func changeApps(from old: [String]) {

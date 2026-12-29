@@ -38,6 +38,8 @@ final class Tiler {
         let siblings: [Window]
         /// Every window from front to back, as they were before.
         let order: [CGWindowID]
+        /// It can only lose the keyboard once it has had it.
+        var wasActive: Bool
         let began = Date()
         let id = UUID()
     }
@@ -46,6 +48,8 @@ final class Tiler {
     private struct Returning {
         let focus: Focus
         let windows: Set<CGWindowID>
+        /// Whether switching to something else ended it. That stays in front then, rather than the window.
+        let movedOn: Bool
         /// When the windows were told to come back. Nil until the curtain is down.
         var restored: Date?
         var then: () -> Void = {}
@@ -419,7 +423,8 @@ final class Tiler {
         // Hiding works on whole apps, so the app's own other windows are tucked away instead.
         let siblings = snapshot.windows.filter { $0.pid == window.pid && $0.id != window.id }
         focusing = Focus(window: window, frame: window.frame, hiddenApps: Array(apps), siblings: siblings,
-                         order: WindowSystem.windowList(.optionOnScreenOnly).map(\.id))
+                         order: WindowSystem.windowList(.optionOnScreenOnly).map(\.id),
+                         wasActive: NSWorkspace.shared.frontmostApplication?.processIdentifier == window.pid)
 
         if id != nil {
             NSRunningApplication(processIdentifier: window.pid)?.activate()
@@ -429,7 +434,9 @@ final class Tiler {
         // The stand-in glides over while the curtain covers everything else, and the real changes happen behind it.
         let turn = focusing!.id
         let arrange = { [weak self] in
-            guard let self, self.focusing?.id == turn else { return }
+            guard let self, let focus = self.focusing, focus.id == turn else { return }
+            // You may have switched away already. Hiding what you switched to would bring you back.
+            if focus.wasActive, self.hasMovedOn(from: window) { return self.endFocus(movedOn: true) }
             self.stage.show(behind: window.id, duration: 0)
             self.placeFocused(window, on: display)
             if let actual = window.element.frame { self.standIn.aim(at: actual) }
@@ -520,14 +527,15 @@ final class Tiler {
         }
     }
 
-    func endFocus(animated: Bool = true, then: @escaping () -> Void = {}) {
+    func endFocus(animated: Bool = true, movedOn: Bool = false, then: @escaping () -> Void = {}) {
         guard let focus = focusing else { return }
         focusing = nil
         let isMinimized = focus.window.element.value(kAXMinimizedAttribute) == true
-        let smooth = animated && animates && !isMinimized && focus.window.element.frame != nil
+        // Once you've moved on, a window gliding back would only be in the way.
+        let smooth = animated && animates && !movedOn && !isMinimized && focus.window.element.frame != nil
 
         let expected = Set(layouts.values.flatMap(\.ids)).filter { id in owners[id].map { focus.hiddenApps.contains($0) } == true }
-        returning = Returning(focus: focus, windows: expected, then: then)
+        returning = Returning(focus: focus, windows: expected, movedOn: movedOn, then: then)
 
         let restore = { [weak self] in
             guard let self, self.returning?.focus.id == focus.id, self.returning?.restored == nil else { return }
@@ -562,7 +570,7 @@ final class Tiler {
         guard let current = returning, let restored = current.restored else { return }
         let window = current.focus.window, waited = Date().timeIntervalSince(restored), late = waited > 1.5
         let onScreen = Set(WindowSystem.windowList(.optionOnScreenOnly).map(\.id))
-        guard current.windows.isSubset(of: onScreen) && waited > Self.redraw || late else {
+        guard current.windows.isSubset(of: onScreen) && (waited > Self.redraw || current.movedOn) || late else {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in self?.waitForReturn() }
             return
         }
@@ -578,7 +586,10 @@ final class Tiler {
     }
 
     /// Unhidden apps land on top. Puts the window in use, and any of its app's that were in front of them, back there.
+    /// If you moved on, what you're using now goes in front of that.
     private func restoreOrder(_ current: Returning) {
+        let next = current.movedOn ? windowsInUse() : []
+        defer { next.forEach { AXUIElementPerformAction($0, kAXRaiseAction as CFString) } }
         let order = current.focus.order, window = current.focus.window
         func place(_ id: CGWindowID) -> Int { order.firstIndex(of: id) ?? order.count }
         let highest = current.windows.map(place).min() ?? order.count
@@ -588,7 +599,25 @@ final class Tiler {
         }
     }
 
+    /// The app in front's windows, from back to front, ending with the one that has the keyboard.
+    private func windowsInUse() -> [AXUIElement] {
+        guard let app = NSWorkspace.shared.frontmostApplication, let focused = WindowSystem.focusedWindow(), let id = focused.windowID else { return [] }
+        let order = WindowSystem.windowList(.optionOnScreenOnly).filter { $0.pid == app.processIdentifier && $0.id != id }.map(\.id)
+        // Switching apps brings all of its windows forward. Picking another window of the same app doesn't.
+        let others = app.processIdentifier == returning?.focus.window.pid ? [] : WindowSystem.windows(of: app, Set(order)) ?? []
+        return others.sorted { order.firstIndex(of: $0.id)! > order.firstIndex(of: $1.id)! }.map(\.element) + [focused]
+    }
+
     private func finishReturn(_ current: Returning) {
+        if current.movedOn {
+            // Something that took its time may have landed on top.
+            let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+            if WindowSystem.windowList(.optionOnScreenOnly).first?.pid != front { restoreOrder(current) }
+            returning = nil
+            updateDimming()
+            sync()
+            return current.then()
+        }
         let window = current.focus.window
         // An app that was told to hide and show again in quick succession can take over.
         if let front = NSWorkspace.shared.frontmostApplication?.processIdentifier, current.focus.hiddenApps.contains(front) {
@@ -626,13 +655,32 @@ final class Tiler {
     }
 
     /// Closing, minimizing or hiding the focused window ends Focus, so you are never left with an empty screen.
+    /// So does switching to anything else.
     private func checkFocus() {
         guard let window = focusing?.window else { return }
-        // Picking one of the app's other windows, which is out of sight, also ends it.
-        if Date().timeIntervalSince(focusing!.began) > 0.5, let id = WindowSystem.focusedWindow()?.windowID, focusing!.siblings.contains(where: { $0.id == id }) { return endFocus() }
         let exists = WindowSystem.windowList(.optionAll).contains { $0.id == window.id }
         let hidden = NSRunningApplication(processIdentifier: window.pid)?.isHidden ?? true
-        if !exists || hidden || window.element.windowID == nil || window.element.value(kAXMinimizedAttribute) == true { endFocus() }
+        if !exists || hidden || window.element.windowID == nil || window.element.value(kAXMinimizedAttribute) == true { return endFocus() }
+
+        if hasMovedOn(from: window) {
+            // Apps can trade places for a moment while they are being hidden.
+            if focusing!.wasActive, Date().timeIntervalSince(focusing!.began) > 0.5 { endFocus(movedOn: true) }
+        } else if NSWorkspace.shared.frontmostApplication?.processIdentifier == window.pid {
+            focusing!.wasActive = true
+        }
+    }
+
+    /// Whether another app is in use, or another window of the same app. Retile's own windows and things like Spotlight
+    /// don't count. Neither do apps on the scratch screen while it's open, nor ones that are being hidden.
+    private func hasMovedOn(from window: Window) -> Bool {
+        guard let front = NSWorkspace.shared.frontmostApplication, WindowSystem.manages(front), !front.isHidden,
+              !(scratch.isOpen && scratch.contains(front)) else { return false }
+        guard front.processIdentifier == window.pid else { return true }
+        // A dialog belongs to the window. Open and Save say they're ordinary windows, but have no close button.
+        guard let next = WindowSystem.focusedWindow(), next.windowID != window.id, next.value(kAXSubroleAttribute) == kAXStandardWindowSubrole,
+              next.value(kAXCloseButtonAttribute, as: AXUIElement.self) != nil else { return false }
+        // If the window left the screen, it's behind another of its tabs.
+        return WindowSystem.windowList(.optionOnScreenOnly).contains { $0.id == window.id }
     }
 
     // MARK: Following window changes

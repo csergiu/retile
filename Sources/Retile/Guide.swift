@@ -65,7 +65,7 @@ struct Guide: View {
             model.allowed ? "Accessibility access is on, so you’re ready to tile."
                 : "macOS asks for Accessibility access before an app can resize windows. Retile uses it to see which windows are open and to move them, and nothing else."
         case .moving: "Drag a window or snap it with a shortcut, and it stays there. Retile when you want every window back in a tile. Drop one on another first and they swap."
-        case .focus: "Focus centers the window you’re using and hides the rest. Turn it off and everything goes back where it was. To fill the screen instead, look in Settings."
+        case .focus: "Focus centers the window you’re using and hides the rest. Turn it off, or switch to another app, and everything goes back where it was. To fill the screen instead, look in Settings."
         case .workspaces: "Press \(keys(\.saveWorkspace)) to save your windows as a workspace, and \(keys(\.reloadWorkspace)) to bring the first one back. Apps that aren’t running will open."
         case .agents: "Your windows, workspaces and settings are plain files in ~/.config/retile. Any agent that can edit files can change them, and Retile applies each change as it’s saved."
         }

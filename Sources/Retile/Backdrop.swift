@@ -106,7 +106,8 @@ final class Curtain {
     }
 
     func raise(over duration: TimeInterval) {
-        guard isDown else { return }
+        // Halfway down, it finishes first. Left alone it would stay down.
+        guard isDown else { if isLowering { waiting.append { [weak self] in self?.raise(over: duration) } }; return }
         isDown = false
         turn += 1
         NSWindow.fade(panes, to: 0, duration) { [weak self, turn] in
